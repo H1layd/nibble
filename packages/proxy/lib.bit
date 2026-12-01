@@ -1,0 +1,473 @@
+# Работа через прокси: подключение через SOCKS5 и HTTP CONNECT, пересылка портов
+# и свой SOCKS5-сервер. Адреса — "хост:порт"; хост может быть именем, оно разрешается само.
+#
+#   use proxy;
+#   conn c = proxy.open("socks5://127.0.0.1:9050", "example.com:80");
+#   conn d = proxy.open("http://user:pass@10.0.0.5:3128", "10.10.0.7:22");
+#   do(proxy.forward(8022, "10.10.0.7:22", "socks5://127.0.0.1:1080", 8));
+#   do(proxy.socks5_server(1080, "127.0.0.1", 16));
+
+num TIMEOUT_MS = 10000;
+num IDLE_MS = 300000;
+
+string FWD_TARGET = "";
+string FWD_VIA = "";
+server LISTENER = net >> listen(0, "127.0.0.1");
+num ACTIVE = 0;
+lock guard;
+
+fn is_ipv4(string host) {
+    mas parts = host >> split(".");
+    if parts >> sz != 4 { return false; }
+    for p in parts {
+        mas b = p >> bytes;
+        if b >> sz < 1 or b >> sz > 3 { return false; }
+        for c in b {
+            if c < 48 or c > 57 { return false; }
+        }
+    }
+    return true;
+}
+
+fn last_colon(string s) {
+    mas b = s >> bytes;
+    num i = (b >> sz) - 1;
+    while i >= 0 {
+        if b >> get(i, 0) == 58 { return i; }
+        do(i >> ch(i - 1));
+    }
+    return -1;
+}
+
+fn host_of(string hp) {
+    num i = last_colon(hp);
+    if i <= 0 { do(term >> fail("нужен адрес хост:порт, а тут «{hp}»")); }
+    mas b = hp >> bytes;
+    return b >> text(0, i);
+}
+
+fn port_of(string hp) {
+    num i = last_colon(hp);
+    mas b = hp >> bytes;
+    if i <= 0 or i + 1 >= b >> sz { do(term >> fail("нужен адрес хост:порт, а тут «{hp}»")); }
+    string ps = b >> text(i + 1, b >> sz);
+    num p = ps >> num;
+    if p < 1 or p > 65535 { do(term >> fail("порт вне 1–65535: {ps}")); }
+    return p;
+}
+
+# "хост:порт" → "ip:порт"
+fn resolve(string hp) {
+    string host = host_of(hp);
+    num port = port_of(hp);
+    if is_ipv4(host) { return "{host}:{port}"; }
+    string ip = host >> ip;
+    return "{ip}:{port}";
+}
+
+fn dial(string hp) {
+    return resolve(hp) >> connect(TIMEOUT_MS);
+}
+
+fn send_codes(conn c, mas codes) {
+    num n = codes >> sz;
+    bytes buf = mem >> take(n);
+    num j = 0;
+    for v in codes {
+        if j >= 0 and j < buf >> sz { do(buf >> set(j, v)); }
+        do(j >> ch(j + 1));
+    }
+    recover {
+        do(c >> send(buf));
+    } else {
+        do(buf >> free);
+        do(term >> fail("не отправилось: {term >> error}"));
+    }
+    do(buf >> free);
+}
+
+# ровно n байтов из соединения → mas чисел
+fn read_codes(conn c, num n) {
+    mas out = (num);
+    while out >> sz < n {
+        bytes part = c >> recv_bytes(n - (out >> sz), TIMEOUT_MS);
+        num got = part >> sz;
+        if got == 0 {
+            do(part >> free);
+            do(term >> fail("соединение закрылось посреди ответа прокси"));
+        }
+        num i = 0;
+        while i < got {
+            if i >= 0 and i < part >> sz { do(out >> add(part >> get(i))); }
+            do(i >> ch(i + 1));
+        }
+        do(part >> free);
+    }
+    return out;
+}
+
+fn add_text(mas codes, string s) {
+    for c in s >> bytes { do(codes >> add(c)); }
+}
+
+fn socks5_reason(num rep) {
+    pick rep {
+        1 { return "общий сбой сервера"; }
+        2 { return "правила запрещают"; }
+        3 { return "сеть недоступна"; }
+        4 { return "узел недоступен"; }
+        5 { return "в подключении отказано"; }
+        6 { return "истекло время"; }
+        7 { return "команда не поддерживается"; }
+        8 { return "тип адреса не поддерживается"; }
+        else { return "код {rep}"; }
+    }
+}
+
+# подключиться к target через SOCKS5; user == "" — без пароля
+fn socks5_auth(string via, string user, string password, string target) {
+    string host = host_of(target);
+    num port = port_of(target);
+    if host >> bytes >> sz > 255 { do(term >> fail("слишком длинное имя: {host}")); }
+    conn c = dial(via);
+    if user == "" {
+        mas msg1 = (5, 1, 0);
+        do(send_codes(c, msg1));
+    } else {
+        mas msg2 = (5, 2, 0, 2);
+        do(send_codes(c, msg2));
+    }
+    mas hello = read_codes(c, 2);
+    num method = hello >> get(1, 255);
+    if hello >> get(0, 0) != 5 or method == 255 {
+        do(c >> close);
+        do(term >> fail("SOCKS5-сервер {via} не принял способ входа"));
+    }
+    if method == 2 {
+        if user == "" {
+            do(c >> close);
+            do(term >> fail("SOCKS5-сервер {via} требует логин и пароль"));
+        }
+        mas auth = (1);
+        do(auth >> add(user >> bytes >> sz));
+        do(add_text(auth, user));
+        do(auth >> add(password >> bytes >> sz));
+        do(add_text(auth, password));
+        do(send_codes(c, auth));
+        mas ok = read_codes(c, 2);
+        if ok >> get(1, 1) != 0 {
+            do(c >> close);
+            do(term >> fail("SOCKS5-сервер {via} отклонил логин или пароль"));
+        }
+    } else if method != 0 {
+        do(c >> close);
+        do(term >> fail("SOCKS5-сервер {via} выбрал неизвестный способ входа {method}"));
+    }
+    mas req = (5, 1, 0);
+    if is_ipv4(host) {
+        do(req >> add(1));
+        for part in host >> split(".") { do(req >> add(part >> num)); }
+    } else {
+        do(req >> add(3));
+        do(req >> add(host >> bytes >> sz));
+        do(add_text(req, host));
+    }
+    do(req >> add(port / 256) >> add(port % 256));
+    do(send_codes(c, req));
+    mas head = read_codes(c, 4);
+    num rep = head >> get(1, 1);
+    if rep != 0 {
+        do(c >> close);
+        string why = socks5_reason(rep);
+        do(term >> fail("SOCKS5 {via} → {target}: {why}"));
+    }
+    num atyp = head >> get(3, 1);
+    num rest = 6;
+    if atyp == 4 { do(rest >> ch(18)); }
+    if atyp == 3 {
+        mas len = read_codes(c, 1);
+        do(rest >> ch((len >> get(0, 0)) + 2));
+    }
+    do(read_codes(c, rest));
+    return c;
+}
+
+fn socks5(string via, string target) {
+    return socks5_auth(via, "", "", target);
+}
+
+fn base64(string s) {
+    string abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    mas a = abc >> bytes;
+    mas b = s >> bytes;
+    mas out = (num);
+    num n = b >> sz;
+    num i = 0;
+    while i < n {
+        num x = (b >> get(i, 0)) * 65536 + (b >> get(i + 1, 0)) * 256 + (b >> get(i + 2, 0));
+        do(out >> add(a >> get(x / 262144, 65)));
+        do(out >> add(a >> get((x / 4096) % 64, 65)));
+        if i + 1 < n { do(out >> add(a >> get((x / 64) % 64, 65))); } else { do(out >> add(61)); }
+        if i + 2 < n { do(out >> add(a >> get(x % 64, 65))); } else { do(out >> add(61)); }
+        do(i >> ch(i + 3));
+    }
+    return text_of(out);
+}
+
+fn text_of(mas codes) {
+    num n = codes >> sz;
+    if n == 0 { return ""; }
+    bytes buf = mem >> take(n);
+    num j = 0;
+    for v in codes {
+        if j >= 0 and j < buf >> sz { do(buf >> set(j, v)); }
+        do(j >> ch(j + 1));
+    }
+    string result = buf >> text;
+    do(buf >> free);
+    return result;
+}
+
+# подключиться к target через HTTP-прокси методом CONNECT
+fn http_connect_auth(string via, string user, string password, string target) {
+    string host = host_of(target);
+    num port = port_of(target);
+    conn c = dial(via);
+    string req = "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n";
+    if user != "" {
+        string token = base64("{user}:{password}");
+        do(req >> ch(req + "Proxy-Authorization: Basic {token}\r\n"));
+    }
+    do(c >> send(req + "\r\n"));
+    string head = "";
+    while not (head >> contains("\r\n\r\n")) {
+        mas one = read_codes(c, 1);
+        do(head >> ch(head + text_of(one)));
+        if head >> sz > 16384 {
+            do(c >> close);
+            do(term >> fail("HTTP-прокси {via} прислал слишком длинный ответ"));
+        }
+    }
+    string status = head >> lines >> get(0, "");
+    mas words = status >> split(" ");
+    if words >> get(1, "") != "200" {
+        do(c >> close);
+        do(term >> fail("HTTP-прокси {via} → {target}: {status}"));
+    }
+    return c;
+}
+
+fn http_connect(string via, string target) {
+    return http_connect_auth(via, "", "", target);
+}
+
+fn after(string s, string p) {
+    mas b = s >> bytes;
+    return b >> text(p >> bytes >> sz, b >> sz);
+}
+
+# via: "" — напрямую; "socks5://[логин:пароль@]хост:порт"; "http://[логин:пароль@]хост:порт"
+fn open(string via, string target) {
+    if via == "" { return dial(target); }
+    string kind = "";
+    string rest = "";
+    if via >> starts("socks5://") {
+        do(kind >> ch("socks5"));
+        do(rest >> ch(after(via, "socks5://")));
+    } else if via >> starts("http://") {
+        do(kind >> ch("http"));
+        do(rest >> ch(after(via, "http://")));
+    } else {
+        do(term >> fail("прокси пишется как socks5://хост:порт или http://хост:порт, а тут «{via}»"));
+    }
+    if rest >> ends("/") {
+        mas rb = rest >> bytes;
+        do(rest >> ch(rb >> text(0, (rb >> sz) - 1)));
+    }
+    string user = "";
+    string password = "";
+    num at = rest >> find("@");
+    if at >= 0 {
+        string cred = rest >> get(0:at - 1);
+        do(rest >> ch(rest >> get(at + 1:(rest >> sz) - 1)));
+        num colon = cred >> find(":");
+        if colon < 0 {
+            do(user >> ch(cred));
+        } else {
+            do(user >> ch(cred >> get(0:colon - 1)));
+            if colon < (cred >> sz) - 1 { do(password >> ch(cred >> get(colon + 1:(cred >> sz) - 1))); }
+        }
+    }
+    if kind == "socks5" { return socks5_auth(rest, user, password, target); }
+    return http_connect_auth(rest, user, password, target);
+}
+
+# перекладывать данные в обе стороны, пока одна не закроется или idle_ms не будет тишины
+fn pipe(conn a, conn b, num idle_ms) {
+    num quiet = 0;
+    bool open_a = true;
+    bool open_b = true;
+    while open_a and open_b and quiet < idle_ms {
+        bool moved = false;
+        if open_a {
+            bytes d = mem >> take(0);
+            bool got = false;
+            recover {
+                do(d >> ch(a >> recv_bytes(65536, 5)));
+                do(got >> ch(true));
+            } else { }
+            if got {
+                if d >> sz == 0 {
+                    do(open_a >> ch(false));
+                } else {
+                    recover { do(b >> send(d)); } else { do(open_b >> ch(false)); }
+                    do(moved >> ch(true));
+                }
+            }
+            do(d >> free);
+        }
+        if open_b {
+            bytes d = mem >> take(0);
+            bool got = false;
+            recover {
+                do(d >> ch(b >> recv_bytes(65536, 5)));
+                do(got >> ch(true));
+            } else { }
+            if got {
+                if d >> sz == 0 {
+                    do(open_b >> ch(false));
+                } else {
+                    recover { do(a >> send(d)); } else { do(open_a >> ch(false)); }
+                    do(moved >> ch(true));
+                }
+            }
+            do(d >> free);
+        }
+        if moved { do(quiet >> ch(0)); } else { do(quiet >> ch(quiet + 10)); }
+    }
+    recover { do(a >> close); } else { }
+    recover { do(b >> close); } else { }
+}
+
+fn bump(num d) {
+    do(guard >> enter);
+    do(ACTIVE >> ch(ACTIVE + d));
+    do(guard >> leave);
+}
+
+fn forward_one(conn client) {
+    do(bump(1));
+    recover {
+        conn far = open(FWD_VIA, FWD_TARGET);
+        do(pipe(client, far, IDLE_MS));
+    } else {
+        string why = term >> error;
+        print("proxy: {FWD_TARGET}: {why}");
+        recover { do(client >> close); } else { }
+    }
+    do(bump(-1));
+}
+
+fn forward_worker() {
+    while true {
+        conn client = LISTENER >> accept;
+        do(forward_one(client));
+    }
+}
+
+# слушать 127.0.0.1:port и пересылать каждое подключение на target (через via, если задан);
+# workers — сколько подключений обслуживается одновременно
+fn forward(num port, string target, string via, num workers) {
+    do(forward_on("127.0.0.1", port, target, via, workers));
+}
+
+fn forward_on(string address, num port, string target, string via, num workers) {
+    do(FWD_TARGET >> ch(target));
+    do(FWD_VIA >> ch(via));
+    do(LISTENER >> close);
+    do(LISTENER >> ch(net >> listen(port, address)));
+    for i in 1:workers {
+        thread fw { do(forward_worker()); }
+    }
+    while true { do(term >> wait(60000)); }
+}
+
+# один клиент своего SOCKS5-сервера: без пароля, команда CONNECT, IPv4 и имена
+fn socks5_serve_one(conn client) {
+    do(bump(1));
+    recover {
+        mas hello = read_codes(client, 2);
+        do(read_codes(client, hello >> get(1, 0)));
+        mas msg3 = (5, 0);
+        do(send_codes(client, msg3));
+        mas head = read_codes(client, 4);
+        if head >> get(1, 0) != 1 {
+            mas msg4 = (5, 7, 0, 1, 0, 0, 0, 0, 0, 0);
+            do(send_codes(client, msg4));
+            do(term >> fail("поддерживается только CONNECT"));
+        }
+        num atyp = head >> get(3, 0);
+        string host = "";
+        if atyp == 1 {
+            mas ip = read_codes(client, 4);
+            num a1 = ip >> get(0, 0);
+            num a2 = ip >> get(1, 0);
+            num a3 = ip >> get(2, 0);
+            num a4 = ip >> get(3, 0);
+            do(host >> ch("{a1}.{a2}.{a3}.{a4}"));
+        } else if atyp == 3 {
+            mas len = read_codes(client, 1);
+            do(host >> ch(text_of(read_codes(client, len >> get(0, 0)))));
+        } else {
+            mas msg5 = (5, 8, 0, 1, 0, 0, 0, 0, 0, 0);
+            do(send_codes(client, msg5));
+            do(term >> fail("IPv6 пока не поддерживается"));
+        }
+        mas pp = read_codes(client, 2);
+        num port = (pp >> get(0, 0)) * 256 + (pp >> get(1, 0));
+        conn far = client;
+        recover {
+            do(far >> ch(dial("{host}:{port}")));
+        } else {
+            num code = term >> error_code;
+            num rep = 1;
+            if code == 1 { do(rep >> ch(5)); }
+            if code == 2 { do(rep >> ch(6)); }
+            if code == 3 { do(rep >> ch(4)); }
+            mas refused = (5, rep, 0, 1, 0, 0, 0, 0, 0, 0);
+            do(send_codes(client, refused));
+            do(term >> fail("{host}:{port} недоступен"));
+        }
+        mas msg6 = (5, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+        do(send_codes(client, msg6));
+        do(pipe(client, far, IDLE_MS));
+    } else {
+        recover { do(client >> close); } else { }
+    }
+    do(bump(-1));
+}
+
+fn socks5_worker() {
+    while true {
+        conn client = LISTENER >> accept;
+        do(socks5_serve_one(client));
+    }
+}
+
+# свой SOCKS5-сервер на address:port; workers — одновременных подключений
+fn socks5_server(num port, string address, num workers) {
+    do(LISTENER >> close);
+    do(LISTENER >> ch(net >> listen(port, address)));
+    for i in 1:workers {
+        thread sw { do(socks5_worker()); }
+    }
+    while true { do(term >> wait(60000)); }
+}
+
+# сколько подключений обслуживается прямо сейчас
+fn active() {
+    do(guard >> enter);
+    num n = ACTIVE;
+    do(guard >> leave);
+    return n;
+}

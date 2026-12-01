@@ -1,0 +1,353 @@
+# HTTP/1.1-сервер: разбор запроса, готовые ответы и обслуживание одной функцией.
+#
+#   use web;
+#   fn handle(web.Request r) {
+#       if r >> path == "/" { return web.text(200, "привет"); }
+#       return web.text(404, "нет такой страницы");
+#   }
+#   host { do(web.serve(8080, handle)); }
+
+record Request:
+    string method;
+    string path;
+    string query;
+    map(string) headers;
+    string body;
+    string peer;
+
+record Response:
+    num status;
+    string type;
+    string body;
+    map(string) headers;
+
+num MAX_HEAD = 65536;
+num MAX_BODY = 10485760;
+num TIMEOUT_MS = 5000;
+
+fn reason(num status) {
+    pick status {
+        200 { return "OK"; }
+        201 { return "Created"; }
+        204 { return "No Content"; }
+        301 { return "Moved Permanently"; }
+        302 { return "Found"; }
+        304 { return "Not Modified"; }
+        400 { return "Bad Request"; }
+        401 { return "Unauthorized"; }
+        403 { return "Forbidden"; }
+        404 { return "Not Found"; }
+        405 { return "Method Not Allowed"; }
+        413 { return "Payload Too Large"; }
+        500 { return "Internal Server Error"; }
+        503 { return "Service Unavailable"; }
+        else { return "Status"; }
+    }
+}
+
+fn response(num status, string type, string body) {
+    map h = (string);
+    return Response(status, type, body, h);
+}
+
+fn text(num status, string body) {
+    return response(status, "text/plain; charset=utf-8", body);
+}
+
+fn html(num status, string body) {
+    return response(status, "text/html; charset=utf-8", body);
+}
+
+fn json(num status, string body) {
+    return response(status, "application/json", body);
+}
+
+fn redirect(string to) {
+    Response r = response(302, "text/plain; charset=utf-8", "");
+    do(set_header(r, "Location", to));
+    return r;
+}
+
+fn set_header(Response r, string name, string value) {
+    map h = r >> headers;
+    do(h >> set(name, value));
+}
+
+# заголовок запроса без учёта регистра имени; "" если его нет
+fn header(Request r, string name) {
+    map h = r >> headers;
+    return h >> get(name >> lower, "");
+}
+
+fn hexdigit(num c) {
+    if c >= 48 and c <= 57 { return c - 48; }
+    if c >= 97 and c <= 102 { return c - 87; }
+    if c >= 65 and c <= 70 { return c - 55; }
+    return -1;
+}
+
+# %XX и + в обычный текст
+fn decode(string s) {
+    mas b = s >> bytes;
+    num n = b >> sz;
+    if n == 0 { return ""; }
+    mas out = (num);
+    num i = 0;
+    while i < n {
+        num c = b >> get(i, 0);
+        num hi = hexdigit(b >> get(i + 1, 0));
+        num lo = hexdigit(b >> get(i + 2, 0));
+        if c == 43 {
+            do(out >> add(32));
+        } else if c == 37 and i + 2 < n and hi >= 0 and lo >= 0 {
+            do(out >> add(hi * 16 + lo));
+            do(i >> ch(i + 2));
+        } else {
+            do(out >> add(c));
+        }
+        do(i >> ch(i + 1));
+    }
+    return text_of(out);
+}
+
+# массив байтов в строку
+fn text_of(mas codes) {
+    num n = codes >> sz;
+    if n == 0 { return ""; }
+    bytes buf = mem >> take(n);
+    num j = 0;
+    for v in codes {
+        if j >= 0 and j < buf >> sz { do(buf >> set(j, v)); }
+        do(j >> ch(j + 1));
+    }
+    string result = buf >> text;
+    do(buf >> free);
+    return result;
+}
+
+# параметр строки запроса ?a=1&b=2; "" если его нет
+fn param(Request r, string name) {
+    return form_value(r >> query, name);
+}
+
+# поле тела формы a=1&b=2 (application/x-www-form-urlencoded)
+fn form(Request r, string name) {
+    return form_value(r >> body, name);
+}
+
+fn form_value(string data, string name) {
+    if data == "" { return ""; }
+    for pair in data >> split("&") {
+        num eq = pair >> find("=");
+        if eq < 0 {
+            if decode(pair) == name { return ""; }
+        } else if decode(pair >> get(0:eq - 1)) == name {
+            return decode(pair >> get(eq + 1:(pair >> sz) - 1));
+        }
+    }
+    return "";
+}
+
+fn byte_len(string s) {
+    return s >> bytes >> sz;
+}
+
+# неудавшийся запрос: method == "", причина в body
+fn bad_request(string why) {
+    map h = (string);
+    return Request("", "", "", h, why, "");
+}
+
+# прочитать один запрос; method == "" если клиент ушёл или запрос плохой (причина в body)
+fn read_request(conn c) {
+    map h = (string);
+    string data = "";
+    num head_end = -1;
+    while head_end < 0 {
+        string part = "";
+        recover {
+            do(part >> ch(c >> recv(65536, TIMEOUT_MS)));
+        } else {
+            return bad_request("нет данных: {term >> error}");
+        }
+        if part == "" {
+            return bad_request("клиент закрыл соединение");
+        }
+        do(data >> ch(data + part));
+        do(head_end >> ch(data >> find("\r\n\r\n")));
+        if head_end < 0 and byte_len(data) > MAX_HEAD {
+            return bad_request("слишком длинные заголовки");
+        }
+    }
+    string head = "";
+    if head_end > 0 { do(head >> ch(data >> get(0:head_end - 1))); }
+    string body = "";
+    if head_end + 4 <= (data >> sz) - 1 { do(body >> ch(data >> get(head_end + 4:(data >> sz) - 1))); }
+    mas lines = head >> split("\r\n");
+    string first_line = lines >> get(0, "");
+    mas first = first_line >> split(" ");
+    if first >> sz != 3 {
+        return bad_request("плохая первая строка запроса");
+    }
+    string method = first >> get(0, "");
+    string target = first >> get(1, "");
+    string path = target;
+    string query = "";
+    num q = target >> find("?");
+    if q >= 0 {
+        do(path >> ch(""));
+        if q > 0 { do(path >> ch(target >> get(0:q - 1))); }
+        if q < (target >> sz) - 1 { do(query >> ch(target >> get(q + 1:(target >> sz) - 1))); }
+    }
+    do(path >> ch(decode(path)));
+    num i = 1;
+    while i < lines >> sz {
+        string line = lines >> get(i, "");
+        num colon = line >> find(":");
+        if colon > 0 {
+            string raw_name = line >> get(0:colon - 1);
+            string name = raw_name >> trim >> lower;
+            string value = "";
+            if colon < (line >> sz) - 1 {
+                string raw_value = line >> get(colon + 1:(line >> sz) - 1);
+                do(value >> ch(raw_value >> trim));
+            }
+            do(h >> set(name, value));
+        }
+        do(i >> ch(i + 1));
+    }
+    num want = 0;
+    string cl = h >> get("content-length", "");
+    if cl != "" {
+        recover {
+            do(want >> ch(cl >> num));
+        } else {
+            return bad_request("плохой Content-Length");
+        }
+        if want < 0 or want > MAX_BODY {
+            return bad_request("тело больше допустимого");
+        }
+    }
+    while byte_len(body) < want {
+        string more = "";
+        recover {
+            do(more >> ch(c >> recv(65536, TIMEOUT_MS)));
+        } else {
+            return bad_request("тело не дошло: {term >> error}");
+        }
+        if more == "" {
+            return bad_request("клиент закрыл соединение посреди тела");
+        }
+        do(body >> ch(body + more));
+    }
+    string peer = "";
+    recover { do(peer >> ch(c >> peer)); } else { }
+    return Request(method, path, query, h, body, peer);
+}
+
+fn write_response(conn c, Response r, bool head_only) {
+    num status = r >> status;
+    string body = r >> body;
+    string out = "HTTP/1.1 {status} {reason(status)}\r\n";
+    if r >> type != "" { do(out >> ch(out + "Content-Type: {r >> type}\r\n")); }
+    do(out >> ch(out + "Content-Length: {byte_len(body)}\r\nConnection: close\r\n"));
+    map h = r >> headers;
+    for k in h {
+        string v = h >> get(k, "");
+        do(out >> ch(out + "{k}: {v}\r\n"));
+    }
+    do(out >> ch(out + "\r\n"));
+    if not head_only { do(out >> ch(out + body)); }
+    do(c >> send(out));
+}
+
+# обработать одно подключение: запрос → handler → ответ
+fn handle_conn(conn c, all handler) {
+    Request req = read_request(c);
+    if req >> method == "" {
+        string why = req >> body;
+        if why != "клиент закрыл соединение" {
+            recover { do(write_response(c, text(400, "плохой запрос: {why}\n"), false)); } else { }
+        }
+        recover { do(c >> close); } else { }
+        do(finished());
+        return;
+    }
+    Response res = text(500, "ошибка сервера\n");
+    recover {
+        do(res >> ch(handler(req)));
+    } else {
+        string why = term >> error;
+        print("web: {req >> method} {req >> path}: {why}");
+        do(res >> ch(text(500, "ошибка сервера\n")));
+    }
+    recover { do(write_response(c, res, req >> method == "HEAD")); } else { }
+    recover { do(c >> close); } else { }
+    do(finished());
+}
+
+fn finished() {
+    do(guard >> enter);
+    do(DONE >> ch(DONE + 1));
+    do(guard >> leave);
+}
+
+fn not_found(Request r) {
+    return text(404, "нет такой страницы\n");
+}
+
+all HANDLER = not_found;
+server LISTENER = net >> listen(0, "127.0.0.1");
+num SERVED = 0;
+num LIMIT = -1;
+lock guard;
+
+# следующий номер запроса или -1, если лимит исчерпан
+fn take_turn() {
+    do(guard >> enter);
+    num turn = -1;
+    if LIMIT < 0 or SERVED < LIMIT {
+        do(turn >> ch(SERVED));
+        do(SERVED >> ch(SERVED + 1));
+    }
+    do(guard >> leave);
+    return turn;
+}
+
+fn worker() {
+    while take_turn() >= 0 {
+        conn c = LISTENER >> accept;
+        do(handle_conn(c, HANDLER));
+    }
+}
+
+# слушать address:port; workers потоков обслуживают подключения одновременно;
+# limit — сколько запросов принять (-1 — бесконечно)
+fn serve_on(string address, num port, all handler, num workers, num limit) {
+    do(HANDLER >> ch(handler));
+    do(LIMIT >> ch(limit));
+    do(LISTENER >> close);
+    do(LISTENER >> ch(net >> listen(port, address)));
+    if workers < 1 { do(term >> fail("нужен хотя бы один поток: workers >= 1")); }
+    num extra = workers - 1;
+    for i in 1:extra {
+        thread w { do(worker()); }
+    }
+    do(worker());
+    if limit >= 0 {
+        while active_done() < limit { do(term >> wait(10)); }
+    }
+}
+
+num DONE = 0;
+
+fn active_done() {
+    do(guard >> enter);
+    num n = DONE;
+    do(guard >> leave);
+    return n;
+}
+
+fn serve(num port, all handler) {
+    do(serve_on("0.0.0.0", port, handler, 8, -1));
+}

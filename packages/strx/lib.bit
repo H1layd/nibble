@@ -1,0 +1,7 @@
+fn shout(string text) {
+    return (text >> upper) + "!";
+}
+
+fn twice(string text) {
+    return text + text;
+}
