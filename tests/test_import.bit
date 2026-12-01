@@ -1,0 +1,2 @@
+use "../packages/test/lib.bit" as test;
+host { print("imported test"); }

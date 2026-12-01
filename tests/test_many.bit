@@ -1,0 +1,12 @@
+use "../packages/test/lib.bit" as test;
+num sequence = 0;
+fn ordered(num n) {
+    do(test.eq(sequence, n));
+    do(sequence >> ch(sequence + 1));
+    return true;
+}
+host {
+    for i in 0:9999 { do(test.add("case-{i}", () -> ordered(i))); }
+    do(test.run());
+    do(test.eq(sequence, 10000));
+}

@@ -1,0 +1,14 @@
+use "../packages/test/lib.bit" as test;
+fn unexpected() { do(term >> fail("unexpected failure")); return true; }
+host {
+    do(test.add("eq", () -> test.eq(1, 2)));
+    do(test.add("ne", () -> test.ne("same", "same")));
+    do(test.add("true", () -> test.is_true(false)));
+    do(test.add("false", () -> test.is_false(true)));
+    do(test.add("expected error missing", () -> test.fails(() -> 3)));
+    do(test.add("wrong error", () -> test.fails_with(() -> "bad" >> num, "another error")));
+    do(test.add("returned false", () -> false));
+    do(test.add("unexpected error", unexpected));
+    do(test.add("continues after errors", () -> true));
+    do(test.run());
+}

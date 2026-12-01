@@ -1,0 +1,24 @@
+use "../packages/ui/lib.bit" as ui;
+fn signal(string name, string value) { file f = name; do(f >> write(value)); }
+host {
+    ui.Draw d = ui.create("Bit UI widgets", 400, 300);
+    bool ready = false;
+    while d >> alive {
+        do(d >> begin >> fill(0xFF18202A));
+        if d >> close_requested {
+            do(d >> close); do(d >> close);
+            do(signal("closed.flag", "closed")); break;
+        }
+        do(d >> label("Hello, bit / Привет"));
+        if d >> button("Save") { do(signal("saved.flag", "saved")); }
+        bool checked = d >> checkbox("Enabled", false);
+        dec amount = d >> slider("Amount", 0.5, 0.0, 1.0);
+        if checked { do(signal("checked.flag", "true")); }
+        if amount >= 0.95 { do(signal("level.flag", "high")); }
+        do(d >> finish);
+        if not ready { do(signal("ready.flag", "ready")); do(ready >> ch(true)); }
+        if d >> pressed { do(signal("pressed.flag", "pressed")); }
+        do(term >> wait(10));
+    }
+    print("immediate-mode window, button, checkbox, slider and close passed");
+}

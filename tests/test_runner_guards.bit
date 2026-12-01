@@ -1,0 +1,8 @@
+use "../packages/test/lib.bit" as test;
+fn register_during_run() { do(test.add("late", () -> true)); return true; }
+fn nested_run() { do(test.run()); return true; }
+host {
+    do(test.add("registration during run", register_during_run));
+    do(test.add("nested run", nested_run));
+    do(test.run());
+}

@@ -1,0 +1,31 @@
+use "../packages/test/lib.bit" as test;
+num order = 0;
+fn named() { do(test.eq("строка", "строка")); return test.eq(true, true); }
+fn first() { do(test.eq(order, 0)); do(order >> ch(1)); return true; }
+fn last() { do(test.eq(order, 1)); do(order >> ch(2)); return true; }
+fn fail_void() { do(term >> fail("known failure")); }
+host {
+    do(test.run());
+    do(test.add("order first", first));
+    do(test.add("integer", () -> test.eq(1 + 1, 2)));
+    do(test.add("decimal", () -> test.eq(0.5 + 0.25, 0.75)));
+    do(test.add("mixed numbers", () -> test.eq(2, 2.0)));
+    do(test.add("named", named));
+    do(test.add("different numbers", () -> test.ne(1, 2)));
+    do(test.add("different strings", () -> test.ne("a", "b")));
+    do(test.add("different bools", () -> test.ne(true, false)));
+    do(test.add("true", () -> test.is_true(true)));
+    do(test.add("false", () -> test.is_false(false)));
+    num captured = 42;
+    do(test.add("closure snapshot", () -> test.eq(captured, 42)));
+    do(captured >> ch(99));
+    do(test.add("failure value", () -> test.fails(() -> "bad" >> num)));
+    do(test.add("failure void", () -> test.fails(fail_void)));
+    do(test.add("failure message", () -> test.fails_with(fail_void, "known failure")));
+    do(test.add("order last", last));
+    do(test.run());
+    do(test.eq(order, 2));
+    do(test.add("second run", () -> test.eq(3, 3)));
+    do(test.run());
+    do(test.run());
+}

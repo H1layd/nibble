@@ -1,0 +1,84 @@
+use "../packages/ui/lib.bit" as ui;
+use "../packages/test/lib.bit" as test;
+fn pixels() {
+    ui.Draw d = ui.surface(64, 64);
+    do(d >> fill(0xFF102030) >> rect(-2, -2, 4, 4, 0xFFAABBCC));
+    do(test.eq(d >> pixels >> get(0, 0), 0xCC));
+    do(test.eq(d >> pixels >> get(1, 0), 0xBB));
+    do(test.eq(d >> pixels >> get(2, 0), 0xAA));
+    do(test.eq(d >> pixels >> get(3, 0), 0xFF));
+    do(test.eq(d >> pixels >> read((2 * 64 + 2) * 4, "u32", "little"), 0xFF102030));
+    do(d >> rect(100, 100, 10, 10, 0) >> rect(0, 0, 0, 5, 0));
+    do(d >> line(-3, 10, 3, 10, 0xFFABCDEF));
+    do(test.eq(d >> pixels >> read(10 * 64 * 4, "u32", "little"), 0xFFABCDEF));
+    do(test.eq(d >> pixels >> read((10 * 64 + 3) * 4, "u32", "little"), 0xFFABCDEF));
+    do(d >> line(4, 4, 4, 4, 0xFF123456));
+    do(test.eq(d >> pixels >> read((4 * 64 + 4) * 4, "u32", "little"), 0xFF123456));
+    do(d >> fill(0) >> text(0, 0, "Aя", 0xFFFFFFFF));
+    do(test.eq(d >> pixels >> read(4, "u32", "little"), 0xFFFFFFFF));
+    do(test.eq(d >> pixels >> read(7 * 4, "u32", "little"), 0xFFFFFFFF));
+    do(test.eq(d >> pixels >> read(10 * 4, "u32", "little"), 0xFFFFFFFF));
+    do(d >> text(-50, -50, "clipped", 1));
+    do(d >> release); do(d >> release);
+    do(test.fails(() -> ui.fill(d, 1)));
+    return true;
+}
+fn buttons() {
+    ui.Draw d = ui.surface(200, 200);
+    do(d >> frame_input(20, 20, true, true, false));
+    do(test.is_false(d >> button("Save")));
+    do(d >> frame_input(20, 20, false, false, true));
+    do(test.is_true(d >> button("Save")));
+    do(d >> frame_input(20, 20, false, false, false));
+    do(test.is_false(d >> button("Save")));
+    do(d >> frame_input(20, 20, true, true, false));
+    do(d >> button("Save"));
+    do(d >> frame_input(250, 20, false, false, true));
+    do(test.is_false(d >> button("Save")));
+    do(d >> frame_input(20, 20, false, false, true));
+    do(test.is_false(d >> button("Save")));
+    do(d >> release);
+    return true;
+}
+fn state() {
+    ui.Draw d = ui.surface(200, 200);
+    do(d >> frame_input(20, 20, false, false, false));
+    do(test.is_false(d >> checkbox("Check", false)));
+    do(d >> frame_input(20, 20, true, true, false));
+    do(d >> checkbox("Check", true));
+    do(d >> frame_input(20, 20, false, false, true));
+    do(test.is_true(d >> checkbox("Check", false)));
+    do(d >> frame_input(20, 20, false, false, false));
+    do(test.is_true(d >> checkbox("Check", false)));
+    do(d >> reset >> frame_input(20, 20, false, false, false));
+    do(test.is_false(d >> checkbox("Check", false)));
+    do(d >> frame_input(100, 20, true, true, false));
+    do(test.eq(d >> slider("Level", 0.0, 0.0, 1.0), 0.5));
+    do(d >> frame_input(999, 20, true, false, false));
+    do(test.eq(d >> slider("Level", 0.0, 0.0, 1.0), 1.0));
+    do(d >> frame_input(-10, 20, false, false, true));
+    do(test.eq(d >> slider("Level", 0.0, 0.0, 1.0), 0.0));
+    do(d >> frame_input(100, 20, false, false, false));
+    do(test.eq(d >> slider("Level", 0.9, 0.0, 1.0), 0.0));
+    do(d >> release);
+    return true;
+}
+fn failures() {
+    do(test.fails(() -> ui.surface(-1, 1)));
+    ui.Draw d = ui.surface(100, 100);
+    do(d >> button("same"));
+    do(test.fails_with(() -> ui.button(d, "same"), "ui: duplicate widget label in a frame: same"));
+    do(test.fails(() -> ui.slider(d, "bad", 0.0, 1.0, 1.0)));
+    do(test.fails(() -> ui.line(d, -32769, 0, 0, 0, 0)));
+    ui.Draw alias = d;
+    do(alias >> release);
+    do(test.fails(() -> ui.fill(d, 0)));
+    return true;
+}
+host {
+    do(test.add("BGRA, clipping, line and Cyrillic font", pixels));
+    do(test.add("button press/release and drag-out", buttons));
+    do(test.add("checkbox and slider internal state", state));
+    do(test.add("surface and widget errors", failures));
+    do(test.run());
+}

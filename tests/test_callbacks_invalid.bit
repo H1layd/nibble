@@ -1,0 +1,3 @@
+use "../packages/test/lib.bit" as test;
+fn no_result() { }
+host { do(test.add("wrong callback", no_result)); do(test.run()); }

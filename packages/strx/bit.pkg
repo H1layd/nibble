@@ -1,5 +1,5 @@
 name strx
-version 0.1.0
+version 0.1.1
 entry lib.bit
 files lib.bit
 license Apache-2.0

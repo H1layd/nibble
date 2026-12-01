@@ -1,0 +1,12 @@
+use strx;
+use test;
+fn shout() { return test.eq(strx.shout("hi"), "HI!"); }
+fn empty() { return test.eq(strx.shout(""), "!"); }
+fn twice() { return test.eq(strx.twice("ab"), "abab"); }
+host {
+    print(strx.shout("hi"));
+    do(test.add("strx shout", shout));
+    do(test.add("strx empty shout", empty));
+    do(test.add("strx twice", twice));
+    do(test.run());
+}

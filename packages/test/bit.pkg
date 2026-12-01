@@ -1,0 +1,5 @@
+name test
+version 0.1.1
+entry lib.bit
+files lib.bit README.md README.ru.md
+license Apache-2.0

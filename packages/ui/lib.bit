@@ -1,0 +1,380 @@
+# use ui;
+# host {
+#     ui.Draw d = ui.create("Bit UI", 640, 480);
+#     while d >> alive {
+#         do(d >> begin >> fill(0xFF18202A));
+#         if d >> close_requested { do(d >> close); break; }
+#         do(d >> label("Hello, bit"));
+#         if d >> button("Save") { print("saved"); }
+#         bool checked = d >> checkbox("Enabled", true);
+#         dec amount = d >> slider("Amount", 0.5, 0.0, 1.0);
+#         do(d >> finish);
+#         do(term >> wait(10));
+#     }
+# }
+
+record Draw:
+    mb(window) handle;
+    bytes pixels;
+    num width;
+    num height;
+    bool closed;
+    num mouse_x;
+    num mouse_y;
+    bool left;
+    bool pressed;
+    bool released;
+    bool requested;
+    num cursor;
+    string active;
+    map(bool) checks;
+    map(dec) sliders;
+    map(bool) seen;
+
+fn _bool_map() { map values = (bool); return values; }
+fn _dec_map() { map values = (dec); return values; }
+
+fn surface(num width, num height) {
+    if width < 0 or height < 0 or width > 32768 or height > 32768 {
+        do(term >> fail("ui: dimensions must be in 0..32768"));
+    }
+    return Draw(none, mem >> take(width * height * 4), width, height, false,
+        0, 0, false, false, false, false, 12, "", _bool_map(), _dec_map(), _bool_map());
+}
+fn _live(Draw d) {
+    if d >> closed { do(term >> fail("ui: drawing surface is closed")); }
+}
+fn _pixel(Draw d, num x, num y, num color) {
+    if x >= 0 and y >= 0 and x < d >> width and y < d >> height {
+        do(d >> pixels >> write((y * (d >> width) + x) * 4, color, "u32", "little"));
+    }
+}
+fn rect(Draw d, num x, num y, num width, num height, num color) {
+    do(_live(d));
+    if width <= 0 or height <= 0 { return d; }
+    num x0 = x, y0 = y, x1 = x + width, y1 = y + height;
+    if x0 < 0 { do(x0 >> ch(0)); }
+    if y0 < 0 { do(y0 >> ch(0)); }
+    if x1 > d >> width { do(x1 >> ch(d >> width)); }
+    if y1 > d >> height { do(y1 >> ch(d >> height)); }
+    for row in y0:y1 - 1 {
+        for col in x0:x1 - 1 { do(_pixel(d, col, row, color)); }
+    }
+    return d;
+}
+fn fill(Draw d, num color) { return rect(d, 0, 0, d >> width, d >> height, color); }
+fn line(Draw d, num x0, num y0, num x1, num y1, num color) {
+    do(_live(d));
+    # Reject extreme coordinates to keep arithmetic and work bounded.
+    if x0 < -32768 or y0 < -32768 or x1 < -32768 or y1 < -32768 or
+        x0 > 32768 or y0 > 32768 or x1 > 32768 or y1 > 32768 {
+        do(term >> fail("ui: line coordinates must be in -32768..32768"));
+    }
+    num dx = x1 - x0, dy = y1 - y0, sx = 1, sy = 1;
+    if dx < 0 { do(dx >> ch(0 - dx)); do(sx >> ch(-1)); }
+    if dy < 0 { do(dy >> ch(0 - dy)); do(sy >> ch(-1)); }
+    num error = dx - dy;
+    while true {
+        do(_pixel(d, x0, y0, color));
+        if x0 == x1 and y0 == y1 { break; }
+        num twice = error * 2;
+        if twice > 0 - dy { do(error >> ch(error - dy)); do(x0 >> ch(x0 + sx)); }
+        if twice < dx { do(error >> ch(error + dx)); do(y0 >> ch(y0 + sy)); }
+    }
+    return d;
+}
+
+# Original 5x7 bitmap glyphs. Each row occupies five bits, left pixel first.
+map _font = (num);
+fn _init_font() {
+    do(_font >> set("A", 18842895918));
+    do(_font >> set("B", 16694887983));
+    do(_font >> set("C", 32246891582));
+    do(_font >> set("D", 16694953519));
+    do(_font >> set("E", 33321092159));
+    do(_font >> set("F", 1108837439));
+    do(_font >> set("G", 32801457214));
+    do(_font >> set("H", 18842895921));
+    do(_font >> set("I", 33424543903));
+    do(_font >> set("J", 6754148636));
+    do(_font >> set("K", 18560947505));
+    do(_font >> set("L", 33320633377));
+    do(_font >> set("M", 18842572657));
+    do(_font >> set("N", 18842703473));
+    do(_font >> set("O", 15621211694));
+    do(_font >> set("P", 1108854319));
+    do(_font >> set("Q", 23946905134));
+    do(_font >> set("R", 18561353263));
+    do(_font >> set("S", 16660235326));
+    do(_font >> set("T", 4433514655));
+    do(_font >> set("U", 15621211697));
+    do(_font >> set("V", 4648912433));
+    do(_font >> set("W", 19182306865));
+    do(_font >> set("X", 18834663985));
+    do(_font >> set("Y", 4433521201));
+    do(_font >> set("Z", 33321787935));
+    do(_font >> set("0", 15623448110));
+    do(_font >> set("1", 15170932932));
+    do(_font >> set("2", 33357578798));
+    do(_font >> set("3", 16660251151));
+    do(_font >> set("4", 8891181448));
+    do(_font >> set("5", 16660268095));
+    do(_font >> set("6", 15621129262));
+    do(_font >> set("7", 2216829471));
+    do(_font >> set("8", 15621113390));
+    do(_font >> set("9", 15587034670));
+    do(_font >> set("?", 4299440686));
+    do(_font >> set("!", 4299296900));
+    do(_font >> set(".", 4429185024));
+    do(_font >> set(",", 2285895680));
+    do(_font >> set(":", 138416256));
+    do(_font >> set("-", 1015808));
+    do(_font >> set("_", 33285996544));
+    do(_font >> set("+", 139432064));
+    do(_font >> set("/", 1143087376));
+    do(_font >> set("(", 8726317192));
+    do(_font >> set(")", 2290360450));
+    do(_font >> set("=", 32537600));
+    do(_font >> set(" ", 0));
+    do(_font >> set("Б", 16694871103));
+    do(_font >> set("Г", 1108378687));
+    do(_font >> set("Д", 19304622412));
+    do(_font >> set("Ё", 33335344138));
+    do(_font >> set("Ж", 23268047541));
+    do(_font >> set("З", 16660251151));
+    do(_font >> set("И", 18844673585));
+    do(_font >> set("Й", 18914002058));
+    do(_font >> set("Л", 18877074012));
+    do(_font >> set("П", 18842437183));
+    do(_font >> set("У", 16660776497));
+    do(_font >> set("Ф", 4444575172));
+    do(_font >> set("Ц", 18229798185));
+    do(_font >> set("Ч", 17734518321));
+    do(_font >> set("Ш", 34013370037));
+    do(_font >> set("Щ", 18242786997));
+    do(_font >> set("Ъ", 15655700547));
+    do(_font >> set("Ы", 25561908785));
+    do(_font >> set("Ь", 16694871073));
+    do(_font >> set("Э", 16660775439));
+    do(_font >> set("Ю", 10391115433));
+    do(_font >> set("Я", 18879563326));
+    do(_font >> set("А", 18842895918));
+    do(_font >> set("В", 16694887983));
+    do(_font >> set("Е", 33321092159));
+    do(_font >> set("К", 18560947505));
+    do(_font >> set("М", 18842572657));
+    do(_font >> set("Н", 18842895921));
+    do(_font >> set("О", 15621211694));
+    do(_font >> set("Р", 1108854319));
+    do(_font >> set("С", 32246891582));
+    do(_font >> set("Т", 4433514655));
+    do(_font >> set("Х", 18834663985));
+    # Lowercase aliases are explicit: string.upper only handles ASCII.
+    do(_font >> set("a", 18842895918));
+    do(_font >> set("b", 16694887983));
+    do(_font >> set("c", 32246891582));
+    do(_font >> set("d", 16694953519));
+    do(_font >> set("e", 33321092159));
+    do(_font >> set("f", 1108837439));
+    do(_font >> set("g", 32801457214));
+    do(_font >> set("h", 18842895921));
+    do(_font >> set("i", 33424543903));
+    do(_font >> set("j", 6754148636));
+    do(_font >> set("k", 18560947505));
+    do(_font >> set("l", 33320633377));
+    do(_font >> set("m", 18842572657));
+    do(_font >> set("n", 18842703473));
+    do(_font >> set("o", 15621211694));
+    do(_font >> set("p", 1108854319));
+    do(_font >> set("q", 23946905134));
+    do(_font >> set("r", 18561353263));
+    do(_font >> set("s", 16660235326));
+    do(_font >> set("t", 4433514655));
+    do(_font >> set("u", 15621211697));
+    do(_font >> set("v", 4648912433));
+    do(_font >> set("w", 19182306865));
+    do(_font >> set("x", 18834663985));
+    do(_font >> set("y", 4433521201));
+    do(_font >> set("z", 33321787935));
+    do(_font >> set("б", 16694871103));
+    do(_font >> set("г", 1108378687));
+    do(_font >> set("д", 19304622412));
+    do(_font >> set("ё", 33335344138));
+    do(_font >> set("ж", 23268047541));
+    do(_font >> set("з", 16660251151));
+    do(_font >> set("и", 18844673585));
+    do(_font >> set("й", 18914002058));
+    do(_font >> set("л", 18877074012));
+    do(_font >> set("п", 18842437183));
+    do(_font >> set("у", 16660776497));
+    do(_font >> set("ф", 4444575172));
+    do(_font >> set("ц", 18229798185));
+    do(_font >> set("ч", 17734518321));
+    do(_font >> set("ш", 34013370037));
+    do(_font >> set("щ", 18242786997));
+    do(_font >> set("ъ", 15655700547));
+    do(_font >> set("ы", 25561908785));
+    do(_font >> set("ь", 16694871073));
+    do(_font >> set("э", 16660775439));
+    do(_font >> set("ю", 10391115433));
+    do(_font >> set("я", 18879563326));
+    do(_font >> set("а", 18842895918));
+    do(_font >> set("в", 16694887983));
+    do(_font >> set("е", 33321092159));
+    do(_font >> set("к", 18560947505));
+    do(_font >> set("м", 18842572657));
+    do(_font >> set("н", 18842895921));
+    do(_font >> set("о", 15621211694));
+    do(_font >> set("р", 1108854319));
+    do(_font >> set("с", 32246891582));
+    do(_font >> set("т", 4433514655));
+    do(_font >> set("х", 18834663985));
+}
+fn text(Draw d, num x, num y, string value, num color) {
+    do(_live(d));
+    if (_font >> sz) == 0 { do(_init_font()); }
+    num start = x;
+    for i in 0:(value >> sz) - 1 {
+        string ch = value >> get(i);
+        if ch == "\n" { do(x >> ch(start)); do(y >> ch(y + 9)); }
+        else {
+            num mask = _font >> get(ch, _font >> get("?"));
+            for row in 0:6 {
+                for col in 0:4 {
+                    if (mask >> shift_right(row * 5 + col) >> bit_and(1)) != 0 {
+                        do(_pixel(d, x + col, y + row, color));
+                    }
+                }
+            }
+            do(x >> ch(x + 6));
+        }
+    }
+    return d;
+}
+# Supply one input snapshot per frame; also allows deterministic headless tests.
+fn frame_input(Draw d, num x, num y, bool held, bool pressed, bool released) {
+    do(_live(d));
+    do(d >> mouse_x(x) >> mouse_y(y) >> left(held) >> pressed(pressed) >> released(released));
+    do(d >> cursor(12) >> seen(_bool_map()));
+    if not held and not released { do(d >> active("")); }
+    return d;
+}
+fn _row(Draw d, string id) {
+    do(_live(d));
+    if d >> seen >> has(id) { do(term >> fail("ui: duplicate widget label in a frame: {id}")); }
+    do(d >> seen >> set(id, true));
+    num y = d >> cursor;
+    do(d >> cursor(y + 32));
+    return y;
+}
+fn _inside(Draw d, num x, num y, num width, num height) {
+    return d >> mouse_x >= x and d >> mouse_y >= y and d >> mouse_x < x + width and d >> mouse_y < y + height;
+}
+fn _clicked(Draw d, string id, num y, num width) {
+    bool hot = _inside(d, 12, y, width, 26);
+    if hot and d >> pressed { do(d >> active(id)); }
+    bool hit = hot and d >> released and (d >> active) == id;
+    if d >> released and (d >> active) == id { do(d >> active("")); }
+    return hit;
+}
+fn label(Draw d, string value) {
+    do(_live(d));
+    do(text(d, 12, (d >> cursor) + 9, value, 0xFFE6EDF3));
+    do(d >> cursor((d >> cursor) + 24));
+    return d;
+}
+fn button(Draw d, string name) {
+    num y = _row(d, name), width = (d >> width) - 24;
+    bool hit = _clicked(d, name, y, width);
+    num color = 0xFF303C4B;
+    if _inside(d, 12, y, width, 26) { do(color >> ch(0xFF40536A)); }
+    if (d >> active) == name and d >> left { do(color >> ch(0xFF4A78B0)); }
+    do(rect(d, 12, y, width, 26, color));
+    do(text(d, 20, y + 9, name, 0xFFE6EDF3));
+    return hit;
+}
+fn checkbox(Draw d, string name, bool initial) {
+    num y = _row(d, name), width = (d >> width) - 24;
+    bool value = d >> checks >> get(name, initial);
+    if _clicked(d, name, y, width) { do(value >> ch(not value)); }
+    do(d >> checks >> set(name, value));
+    do(rect(d, 12, y + 4, 18, 18, 0xFF40536A));
+    if value { do(line(d, 15, y + 12, 20, y + 17, 0xFF80D6AF)); do(line(d, 20, y + 17, 27, y + 7, 0xFF80D6AF)); }
+    do(text(d, 38, y + 9, name, 0xFFE6EDF3));
+    return value;
+}
+fn slider(Draw d, string name, dec initial, dec minimum, dec maximum) {
+    if not (minimum < maximum) { do(term >> fail("ui: slider minimum must be below maximum")); }
+    num y = _row(d, name), width = (d >> width) - 24;
+    if width < 1 { do(width >> ch(1)); }
+    dec value = d >> sliders >> get(name, initial);
+    if value < minimum { do(value >> ch(minimum)); }
+    if value > maximum { do(value >> ch(maximum)); }
+    if d >> pressed and _inside(d, 12, y, width, 26) { do(d >> active(name)); }
+    if (d >> active) == name and (d >> left or d >> released) {
+        dec fraction = (d >> mouse_x) - 12;
+        do(fraction >> ch(fraction / width));
+        if fraction < 0 { do(fraction >> ch(0)); }
+        if fraction > 1 { do(fraction >> ch(1)); }
+        do(value >> ch(minimum + fraction * (maximum - minimum)));
+    }
+    if d >> released and (d >> active) == name { do(d >> active("")); }
+    do(d >> sliders >> set(name, value));
+    num filled = (((value - minimum) / (maximum - minimum)) * width) >> fixed(0) >> num;
+    do(rect(d, 12, y, width, 26, 0xFF303C4B));
+    do(rect(d, 12, y, filled, 26, 0xFF315D80));
+    do(text(d, 20, y + 9, name, 0xFFE6EDF3));
+    return value;
+}
+# State persists by label. Use a distinct label for each widget in a frame.
+fn reset(Draw d) {
+    do(d >> checks(_bool_map()) >> sliders(_dec_map()) >> active("")); return d;
+}
+fn release(Draw d) {
+    if not (d >> closed) { do(d >> pixels >> free); do(d >> closed(true)); }
+}
+
+
+
+# Native Windows layer. These functions are rejected at compile time elsewhere.
+fn create(all title, num width, num height) {
+    window w = ui_window(title, width, height);
+    Draw d = surface(width, height);
+    do(d >> handle(w));
+    return d;
+}
+fn alive(all d) {
+    if d >> closed { return false; }
+    return (d >> handle >> get) >> alive;
+}
+fn begin(all d) {
+    do(_live(d));
+    WindowFrame f = (d >> handle >> get) >> poll;
+    num width = f >> width, height = f >> height;
+    if width != d >> width or height != d >> height {
+        bytes resized_pixels = mem >> take(width * height * 4);
+        do(d >> pixels >> free);
+        do(d >> pixels(resized_pixels) >> width(width) >> height(height));
+    }
+    do(frame_input(d, f >> mouse_x, f >> mouse_y, f >> left, f >> left_pressed, f >> left_released));
+    do(d >> requested(f >> close_requested));
+    return d;
+}
+fn close_requested(Draw d) { return d >> requested; }
+# False means a resize raced present: begin the next frame and redraw.
+fn finish(all d) {
+    do(_live(d));
+    recover { do((d >> handle >> get) >> present(d >> pixels)); }
+    else {
+        string error = term >> error;
+        if error == "window resized after poll; poll again and recreate the frame buffer" { return false; }
+        do(term >> fail(error));
+    }
+    return true;
+}
+fn close(all d) {
+    if not (d >> closed) {
+        do((d >> handle >> get) >> close);
+        do(release(d));
+    }
+}

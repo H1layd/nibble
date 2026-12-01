@@ -1,0 +1,98 @@
+# use test;
+# fn named_test() {
+#     do(test.eq("bit", "bit"));
+#     return true;
+# }
+# host {
+#     do(test.add("addition", () -> test.eq(1 + 1, 2)));
+#     do(test.add("named function", named_test));
+#     num expected = 42;
+#     do(test.add("captured value", () -> test.eq(expected, 42)));
+#     do(test.add("expected failure", () -> test.fails(() -> "bad" >> num)));
+#     do(test.run());
+# }
+# Test callbacks are () -> bool: false and recoverable errors fail a test.
+# Tests execute in registration order. run consumes the suite and exits with
+# status 1 if any test fails. Assertions return true or fail through recover.
+
+fn _empty() { return true; }
+# The first entries establish the function/string element types and are not tests.
+mas _callbacks = (_empty);
+mas _names = ("");
+num _registered = 0;
+num _passed = 0;
+num _failed = 0;
+bool _running = false;
+
+fn eq(all actual, all expected) {
+    if actual != expected {
+        do(term >> fail("ожидалось <{expected}>, получено <{actual}>"));
+    }
+    return true;
+}
+fn ne(all actual, all expected) {
+    if actual == expected {
+        do(term >> fail("ожидалось не <{expected}>, получено <{actual}>"));
+    }
+    return true;
+}
+fn is_true(bool actual) { return eq(actual, true); }
+fn is_false(bool actual) { return eq(actual, false); }
+
+# The operation may return any value or nothing; only its failure is checked.
+fn fails(all operation) {
+    bool caught = false;
+    recover { do(operation()); } else { do(caught >> ch(true)); }
+    if not caught { do(term >> fail("ожидалось <сбой>, получено <нет сбоя>")); }
+    return true;
+}
+fn fails_with(all operation, string expected) {
+    bool caught = false;
+    string message = "";
+    recover { do(operation()); }
+    else { do(caught >> ch(true)); do(message >> ch(term >> error)); }
+    if not caught { do(term >> fail("ожидалось <сбой>, получено <нет сбоя>")); }
+    return eq(message, expected);
+}
+
+fn _execute(string name, all callback) {
+    recover {
+        if callback() {
+            do(_passed >> ch(_passed + 1));
+            print("[PASS] {name}");
+        } else {
+            do(_failed >> ch(_failed + 1));
+            print("[FAIL] {name}: ожидалось <true>, получено <false>");
+        }
+    } else {
+        do(_failed >> ch(_failed + 1));
+        print("[FAIL] {name}: {term >> error}");
+    }
+}
+
+fn add(string name, all callback) {
+    if _running { do(term >> fail("test.add: регистрация во время запуска запрещена")); }
+    if name == "" { do(term >> fail("test.add: нужно имя теста")); }
+    do(_callbacks >> add(callback));
+    do(_names >> add(name));
+    do(_registered >> ch(_registered + 1));
+}
+fn run() {
+    if _running { do(term >> fail("test.run: вложенный запуск запрещён")); }
+    do(_running >> ch(true));
+    do(_passed >> ch(0)); do(_failed >> ch(0));
+    num count = _registered;
+    for i in 1:count {
+        all callback = _callbacks >> get(i, _empty);
+        string name = _names >> get(i, "");
+        do(_execute(name, callback));
+    }
+    mas empty_callbacks = (_empty);
+    mas empty_names = ("");
+    do(_callbacks >> ch(empty_callbacks));
+    do(_names >> ch(empty_names));
+    do(_registered >> ch(0)); do(_running >> ch(false));
+    print("прошло {_passed}, упало {_failed}");
+    if _failed > 0 { do(term >> exit(1)); }
+    return 0;
+}
