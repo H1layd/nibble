@@ -1,4 +1,4 @@
-# ui 0.1.0
+# ui 0.1.1
 
 An immediate-mode software UI written in bit. Windows 10+ uses native `window`
 primitives and GDI; drawing and widget logic can also be tested without a window
