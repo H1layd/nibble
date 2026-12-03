@@ -1,0 +1,213 @@
+# Local browser interface. Importing the package opens no sockets or processes.
+record App:
+    string title;
+    mas(string) parts;
+    map(bool) buttons;
+    map(string) fields;
+    bool stopped;
+    bool serving;
+record Event:
+    string name;
+    map(string) fields;
+record _Request:
+    string method;
+    string path;
+    map(string) headers;
+    string body;
+fn _escape(string value) {
+    return value >> replace("&", "&amp;") >> replace("<", "&lt;") >> replace(">", "&gt;") >> replace("\"", "&quot;") >> replace("'", "&#39;");
+}
+fn create(string title) {
+    mas parts = (string); map buttons = (bool); map fields = (string);
+    return App(title, parts, buttons, fields, false, false);
+}
+fn _id(App app, string id) {
+    if id == "" or id == "event" or id >> sz > 64 { do(term >> fail("webui: invalid or reserved widget id")); }
+    for i in 0:(id >> sz) - 1 {
+        num c = id >> get(i) >> code;
+        if not ((c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95 or c == 45) {
+            do(term >> fail("webui: widget ids use ASCII letters, digits, underscore or hyphen"));
+        }
+    }
+    if app >> buttons >> has(id) or app >> fields >> has(id) { do(term >> fail("webui: duplicate widget id")); }
+    if (app >> buttons >> sz) + (app >> fields >> sz) >= 64 { do(term >> fail("webui: at most 64 widgets are supported")); }
+}
+fn label(App app, string value) { do(app >> parts >> add("<p>" + _escape(value) + "</p>")); return app; }
+fn button(App app, string id, string caption) {
+    do(_id(app, id));
+    do(app >> buttons >> set(id, true));
+    do(app >> parts >> add("<button type=\"button\" data-event=\"{id}\">{_escape(caption)}</button>"));
+    return app;
+}
+fn field(App app, string id, string caption, string initial) {
+    do(_id(app, id));
+    do(app >> fields >> set(id, initial));
+    do(app >> parts >> add("<label>{_escape(caption)}<input data-field=\"{id}\" value=\"{_escape(initial)}\"></label>"));
+    return app;
+}
+fn html(App app) {
+    string title = _escape(app >> title), content = app >> parts >> join("\n");
+    string script = _script();
+    return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>body{{font:16px system-ui;background:#18202a;color:#e6edf3;margin:0}}main{{max-width:640px;margin:48px auto;padding:24px}}label{{display:block;margin:16px 0}}input,button{{font:inherit;padding:10px;margin:6px;border-radius:6px;border:1px solid #8090a0}}input{{display:block}}button{{cursor:pointer}}output{{display:block;white-space:pre-wrap;margin:24px 0}}</style></head><body><main><h1>{title}</h1>{content}<output id=\"bit-status\" role=\"status\" aria-live=\"polite\"></output></main><script>{script}</script></body></html>";
+}
+fn stop(App app) { do(app >> stopped(true)); return app; }
+fn _reply(conn c, num status, string type, string body) {
+    num count = body >> bytes >> sz;
+    string headers = "HTTP/1.1 {status} Response\r\nContent-Type: {type}; charset=utf-8\r\nContent-Length: {count}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n\r\n";
+    do(c >> send(headers + body));
+}
+fn _decimal(string text) {
+    if text == "" or text >> sz > 6 { do(term >> fail("webui: invalid Content-Length")); }
+    for byte in text >> bytes { if byte < 48 or byte > 57 { do(term >> fail("webui: invalid Content-Length")); } }
+    num n = text >> num;
+    if n > 8192 { do(term >> fail("webui: request body exceeds 8192 bytes")); }
+    return n;
+}
+fn _receive(conn c, num started) {
+    num elapsed = (os >> clock) - started;
+    if elapsed >= 5000 { do(term >> fail("webui: request deadline exceeded")); }
+    return c >> recv(4096, 5000 - elapsed);
+}
+fn _request(conn c) {
+    string data = ""; num end = -1, started = os >> clock;
+    while end < 0 {
+        string chunk = _receive(c, started);
+        if chunk == "" { do(term >> fail("webui: incomplete request")); }
+        do(data >> ch(data + chunk));
+        if data >> bytes >> sz > 24576 { do(term >> fail("webui: request too large")); }
+        do(end >> ch(data >> find("\r\n\r\n")));
+        if end < 0 and data >> bytes >> sz > 16384 { do(term >> fail("webui: headers too large")); }
+    }
+    if end > 16384 { do(term >> fail("webui: headers too large")); }
+    string head = data >> get(0:end - 1);
+    for byte in head >> bytes {
+        if (byte < 32 and byte != 9 and byte != 10 and byte != 13) or byte > 126 {
+            do(term >> fail("webui: invalid header character"));
+        }
+    }
+    mas lines = head >> split("\r\n"), first = (lines >> get(0, "")) >> split(" ");
+    if first >> sz != 3 or (first >> get(2, "")) != "HTTP/1.1" { do(term >> fail("webui: expected HTTP/1.1")); }
+    map headers = (string);
+    for i in 1:(lines >> sz) - 1 {
+        string line = lines >> get(i, ""); num colon = line >> find(":");
+        if colon < 1 { do(term >> fail("webui: invalid header")); }
+        string name = (line >> get(0:colon - 1)) >> lower;
+        string value = "";
+        if colon + 1 < line >> sz { do(value >> ch((line >> get(colon + 1:(line >> sz) - 1)) >> trim)); }
+        for byte in name >> bytes {
+            if not ((byte >= 97 and byte <= 122) or (byte >= 48 and byte <= 57) or byte == 45) { do(term >> fail("webui: invalid header name")); }
+        }
+        for byte in value >> bytes { if (byte < 32 and byte != 9) or byte == 127 { do(term >> fail("webui: invalid header value")); } }
+        if headers >> has(name) { do(term >> fail("webui: duplicate header")); }
+        do(headers >> set(name, value));
+    }
+    if headers >> has("transfer-encoding") { do(term >> fail("webui: transfer encoding is not supported")); }
+    num count = _decimal(headers >> get("content-length", "0"));
+    string body = "";
+    if end + 4 < data >> sz { do(body >> ch(data >> get(end + 4:(data >> sz) - 1))); }
+    while body >> bytes >> sz < count {
+        string chunk = _receive(c, started);
+        if chunk == "" { do(term >> fail("webui: incomplete body")); }
+        do(body >> ch(body + chunk));
+    }
+    if body >> bytes >> sz != count { do(term >> fail("webui: body length mismatch")); }
+    return _Request(first >> get(0, ""), first >> get(1, ""), headers, body);
+}
+fn _digit(num c) {
+    if c >= 48 and c <= 57 { return c - 48; }
+    if c >= 65 and c <= 70 { return c - 55; }
+    if c >= 97 and c <= 102 { return c - 87; }
+    do(term >> fail("webui: invalid percent escape")); return 0;
+}
+fn _decode(string value) {
+    mas source = value >> bytes, output = (num); num i = 0;
+    while i < source >> sz {
+        num c = source >> get(i, 0);
+        if c == 37 {
+            if i + 2 >= source >> sz { do(term >> fail("webui: incomplete percent escape")); }
+            do(c >> ch(_digit(source >> get(i + 1, 0)) * 16 + _digit(source >> get(i + 2, 0))));
+            do(i >> ch(i + 2));
+        } else if c == 43 { do(c >> ch(32)); }
+        if c == 0 { do(term >> fail("webui: null byte in field")); }
+        do(output >> add(c)); do(i >> ch(i + 1));
+    }
+    do(i >> ch(0));
+    while i < output >> sz {
+        num c = output >> get(i, 0), count = 0;
+        if c < 128 { do(i >> ch(i + 1)); next; }
+        if c >= 194 and c <= 223 { do(count >> ch(1)); }
+        else if c >= 224 and c <= 239 { do(count >> ch(2)); }
+        else if c >= 240 and c <= 244 { do(count >> ch(3)); }
+        else { do(term >> fail("webui: invalid UTF-8")); }
+        if i + count >= output >> sz { do(term >> fail("webui: truncated UTF-8")); }
+        num following = output >> get(i + 1, 0);
+        if (c == 224 and following < 160) or (c == 237 and following > 159) or (c == 240 and following < 144) or (c == 244 and following > 143) {
+            do(term >> fail("webui: noncanonical UTF-8"));
+        }
+        for j in 1:count { num b = output >> get(i + j, 0); if b < 128 or b > 191 { do(term >> fail("webui: invalid UTF-8 continuation")); } }
+        do(i >> ch(i + count + 1));
+    }
+    return output >> text(0, output >> sz);
+}
+fn _event(App app, string body) {
+    map fields = (string), seen = (bool); string name = "";
+    for key in app >> fields { do(fields >> set(key, app >> fields >> get(key, ""))); }
+    for pair in body >> split("&") {
+        num equal = pair >> find("=");
+        if equal < 1 { do(term >> fail("webui: invalid form")); }
+        string key = _decode(pair >> get(0:equal - 1)), value = "";
+        if equal + 1 < pair >> sz { do(value >> ch(_decode(pair >> get(equal + 1:(pair >> sz) - 1)))); }
+        if seen >> has(key) { do(term >> fail("webui: duplicate form field")); }
+        do(seen >> set(key, true));
+        if key == "event" { do(name >> ch(value)); }
+        else {
+            if not (app >> fields >> has(key)) { do(term >> fail("webui: unknown form field")); }
+            do(fields >> set(key, value));
+        }
+    }
+    if not (app >> buttons >> has(name)) { do(term >> fail("webui: unknown event")); }
+    return Event(name, fields);
+}
+fn _handle(App app, conn c, num port, all handler) {
+    _Request req = _request(c);
+    string local = "127.0.0.1:{port}", named = "localhost:{port}";
+    string host = req >> headers >> get("host", "") >> lower;
+    if host != local and host != named { do(_reply(c, 403, "text/plain", "Invalid Host")); return; }
+    if req >> method == "GET" and req >> path == "/" and req >> body == "" { do(_reply(c, 200, "text/html", html(app))); return; }
+    if req >> path != "/event" { do(_reply(c, 404, "text/plain", "Not found")); return; }
+    if req >> method != "POST" { do(_reply(c, 405, "text/plain", "Use POST")); return; }
+    string origin = req >> headers >> get("origin", "");
+    if req >> headers >> get("x-bit-ui", "") != "1" or (origin != "" and origin != "http://{local}" and origin != "http://{named}") {
+        do(_reply(c, 403, "text/plain", "Invalid UI origin")); return;
+    }
+    string type = req >> headers >> get("content-type", "") >> lower;
+    if type != "application/x-www-form-urlencoded" and not (type >> starts("application/x-www-form-urlencoded;")) {
+        do(_reply(c, 400, "text/plain", "Expected form data")); return;
+    }
+    Event event = _event(app, req >> body);
+    recover { string message = handler(event); do(_reply(c, 200, "text/plain", message)); }
+    else { do(_reply(c, 500, "text/plain", "Event handler failed")); }
+}
+fn serve(App app, num port, all handler, num limit) {
+    if port < 1 or port > 65535 or limit < -1 { do(term >> fail("webui: invalid port or request limit")); }
+    if app >> serving { do(term >> fail("webui: this app is already serving")); }
+    server listener = net >> listen(port, "127.0.0.1");
+    do(app >> serving(true) >> stopped(false));
+    recover {
+        do(term >> write("webui: http://127.0.0.1:{port}/\n"));
+        num count = 0;
+        while not (app >> stopped) and (limit < 0 or count < limit) {
+            conn c = listener >> accept;
+            recover { do(_handle(app, c, port, handler)); }
+            else { recover { do(_reply(c, 400, "text/plain", "Invalid request")); } else { } }
+            recover { do(c >> close); } else { }
+            do(count >> ch(count + 1));
+        }
+    } else {
+        do(listener >> close); do(app >> serving(false));
+        do(term >> fail("webui: server failed"));
+    }
+    do(listener >> close); do(app >> serving(false));
+}
+
+fn _script() { return r'document.addEventListener("click",async(e)=>{const b=e.target.closest("button[data-event]");if(!b)return;b.disabled=true;const out=document.getElementById("bit-status");try{const data=new URLSearchParams();data.set("event",b.dataset.event);for(const field of document.querySelectorAll("input[data-field]"))data.set(field.dataset.field,field.value);const r=await fetch("/event",{method:"POST",headers:{"X-Bit-UI":"1"},body:data});out.textContent=await r.text();if(!r.ok)out.textContent="Error: "+out.textContent;}catch(err){out.textContent="Connection failed";}finally{b.disabled=false;}});'; }

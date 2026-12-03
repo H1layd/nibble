@@ -4,6 +4,11 @@ import argparse
 import contextlib
 import hashlib
 import hmac
+import http.client
+import queue
+import socket
+import threading
+import urllib.parse
 import json
 import os
 from pathlib import Path
@@ -21,6 +26,75 @@ def run(cmd, **kw):
     if p.returncode:
         raise AssertionError(str(cmd) + '\n' + p.stdout + p.stderr)
     return p.stdout.replace('\r\n', '\n')
+
+
+def webui_network(binary, project, env):
+    with socket.socket() as pick:
+        pick.bind(('127.0.0.1', 0)); port = pick.getsockname()[1]
+    process = subprocess.Popen([str(binary), str(port)], cwd=project, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8')
+    ready = queue.Queue()
+    threading.Thread(target=lambda: ready.put(process.stdout.readline()), daemon=True).start()
+    def request(method, path, body=None, headers=None):
+        c = http.client.HTTPConnection('127.0.0.1', port, timeout=8)
+        try:
+            c.request(method,path,body=body,headers=headers or {})
+            r=c.getresponse(); return r.status,dict(r.getheaders()),r.read().decode('utf-8')
+        finally:c.close()
+    def event(data, **extra):
+        headers={'X-Bit-UI':'1','Content-Type':'application/x-www-form-urlencoded','Origin':f'http://127.0.0.1:{port}'}
+        headers.update(extra)
+        return request('POST','/event',data,headers)
+    try:
+        assert f'http://127.0.0.1:{port}/' in ready.get(timeout=30)
+        status,headers,page=request('GET','/')
+        assert status==200 and '&lt;script&gt;not executable&lt;/script&gt;' in page and 'data-event="greet"' in page
+        assert headers['Cache-Control']=='no-store' and "frame-ancestors 'none'" in headers['Content-Security-Policy']
+        assert request('GET','/',headers={'Host':'evil.example'})[0]==403
+        assert request('GET','/missing')[0]==404
+        assert request('GET','/event')[0]==405
+        assert request('OPTIONS','/event')[0]==405
+        assert request('POST','/event','event=greet',{'Content-Type':'application/x-www-form-urlencoded'})[0]==403
+        assert event('event=greet',Origin='http://evil.example')[0]==403
+        assert event('event=greet',**{'Content-Type':'application/x-www-form-urlencoded-evil'})[0]==400
+        name='Привет 😀 <&>'
+        assert event(urllib.parse.urlencode({'event':'greet','name':name}))[::2]==(200,'Hello '+name)
+        assert event('event=greet')[2]=='Hello bit'
+        assert event('event=greet&event=stop')[0]==400
+        assert event('event=missing')[0]==400
+        assert event('event=greet&unknown=x')[0]==400
+        for bad in ['%','%GG','%00','%FF','%C0%AF','%ED%A0%80','%F4%90%80%80']:
+            assert event('event=greet&name='+bad)[0]==400,bad
+        assert event('event=fail')[::2]==(500,'Event handler failed')
+        # Fragment a request over multiple writes, preserving UTF-8 form bytes.
+        form=b'event=greet&name=fragmented'
+        head=f'POST /event HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Bit-UI: 1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(form)}\r\n\r\n'.encode()
+        with socket.create_connection(('127.0.0.1',port),timeout=8) as sock:
+            for chunk in [head[:15],head[15:],form[:5],form[5:]]:sock.sendall(chunk)
+            result=b''
+            while True:
+                part=sock.recv(4096)
+                if not part:break
+                result+=part
+            assert result.startswith(b'HTTP/1.1 200 ') and result.endswith(b'Hello fragmented')
+        for extra in [b'Content-Length: 1\r\nContent-Length: 1\r\n', b'Transfer-Encoding: chunked\r\n', b'Content-Length: 9000\r\n', b'Bad Name: x\r\n']:
+            raw=f'POST /event HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n'.encode()+extra+b'\r\n'
+            with socket.create_connection(('127.0.0.1',port),timeout=8) as sock:
+                sock.sendall(raw); result=b''
+                while True:
+                    part=sock.recv(4096)
+                    if not part:break
+                    result+=part
+                assert result.startswith(b'HTTP/1.1 400 '),result
+        assert event('event=stop')[::2]==(200,'closed')
+        assert process.wait(timeout=10)==0
+        with socket.socket() as probe:
+            probe.settimeout(1); assert probe.connect_ex(('127.0.0.1',port))!=0
+        print('webui live HTTP: Unicode events, origin/host checks, malformed input, recovery and stop passed', flush=True)
+    finally:
+        if process.poll() is None:process.terminate()
+        try:process.wait(timeout=5)
+        except subprocess.TimeoutExpired:process.kill();process.wait()
+        process.stdout.close();process.stderr.close()
 
 
 def main():
@@ -81,6 +155,10 @@ def main():
                     got = run([oracle, data.hex(), key.hex()], cwd=project, env=env).splitlines()
                     assert got == [hashlib.sha256(data).hexdigest(), hmac.new(key,data,hashlib.sha256).hexdigest(), f'{zlib.crc32(data):08x}'], (size,got)
                 print('SHA-256/HMAC/CRC32: Python oracle and padding/block/key boundaries passed', flush=True)
+            if 'webui' in selected:
+                output = run([build('webui_package')], cwd=project, env=env)
+                assert 'прошло 2, упало 0' in output, output
+                webui_network(build('webui_server'), project, env)
         for name in names:
             assert 'Already installed ' in run([compiler,'add',name], cwd=project, env=env)
         assert (project/'bit.lock').read_bytes() == lock

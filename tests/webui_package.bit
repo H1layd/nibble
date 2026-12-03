@@ -1,0 +1,29 @@
+use webui;
+use test;
+fn markup() {
+    webui.App a = webui.create("<Title>");
+    do(a >> label("<script>bad</script>") >> field("name", "Name", "\"<&") >> button("save", "Save"));
+    string page = webui.html(a);
+    do(test.eq(page >> find("<script>bad"), -1));
+    do(test.is_true(page >> find("&lt;script&gt;bad&lt;/script&gt;") >= 0));
+    do(test.is_true(page >> find("&quot;&lt;&amp;") >= 0));
+    do(test.is_true(page >> find("textContent") >= 0));
+    do(test.eq(page >> find("innerHTML"), -1));
+    return true;
+}
+fn widgets() {
+    webui.App a = webui.create("App"), alias = a;
+    do(alias >> button("save", "Save"));
+    do(test.eq(a >> buttons >> sz, 1));
+    do(test.fails(() -> webui.field(a, "save", "Duplicate", "")));
+    do(test.fails(() -> webui.button(a, "event", "Reserved")));
+    do(test.fails(() -> webui.button(a, "bad id", "Space")));
+    do(webui.stop(alias));
+    do(test.is_true(a >> stopped));
+    return true;
+}
+host {
+    do(test.add("webui escaped markup and bridge", markup));
+    do(test.add("webui widgets and shared app", widgets));
+    do(test.run());
+}

@@ -1,0 +1,11 @@
+use webui;
+webui.App DEMO = webui.create("Bit UI <demo>");
+fn handle(webui.Event event) {
+    if event >> name == "stop" { do(webui.stop(DEMO)); return "closed"; }
+    if event >> name == "fail" { do(term >> fail("private handler detail")); }
+    return "Hello " + (event >> fields >> get("name", ""));
+}
+host {
+    do(DEMO >> label("<script>not executable</script>") >> field("name", "Name", "bit") >> button("greet", "Greet") >> button("fail", "Fail") >> button("stop", "Stop"));
+    do(webui.serve(DEMO, term >> args >> get(0, "18992") >> num, handle, -1));
+}
