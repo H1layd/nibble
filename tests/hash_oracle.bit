@@ -1,0 +1,9 @@
+use encoding;
+use hash;
+host {
+    mas data = encoding.hex_decode(term >> args >> get(0, ""));
+    mas key = encoding.hex_decode(term >> args >> get(1, ""));
+    print(hash.sha256(data));
+    print(hash.hmac_sha256(key, data));
+    print(hash.crc32(data) >> hex(8));
+}

@@ -1,0 +1,40 @@
+use hash;
+use test;
+fn vectors() {
+    do(test.eq(hash.sha256((num)), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    do(test.eq(hash.sha256("abc" >> bytes), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    do(test.eq(hash.sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq" >> bytes), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"));
+    do(test.eq(hash.crc32("123456789" >> bytes), 0xCBF43926));
+    do(test.eq(hash.crc32((num)), 0));
+    return true;
+}
+fn keyed() {
+    do(test.eq(hash.hmac_sha256("key" >> bytes, "The quick brown fox jumps over the lazy dog" >> bytes), "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"));
+    do(test.eq(hash.hmac_sha256((num), (num)), "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad"));
+    return true;
+}
+fn ownership() {
+    mas input = (0, 1, 255), alias = input;
+    string before = hash.sha256(input);
+    mas digest = hash.sha256_bytes(input);
+    do(test.eq(digest >> sz, 32));
+    do(test.eq(input >> sz, 3));
+    do(test.eq(alias >> get(2, 0), 255));
+    do(test.eq(hash.sha256(input), before));
+    return true;
+}
+fn invalid() {
+    do(test.fails(() -> hash.sha256((-1, 0))));
+    do(test.fails(() -> hash.sha256((256, 0))));
+    do(test.fails(() -> hash.crc32((-1, 0))));
+    do(test.fails(() -> hash.hmac_sha256((256, 0), (num))));
+    do(test.fails(() -> hash.hmac_sha256((num), (-1, 0))));
+    return true;
+}
+host {
+    do(test.add("hash known SHA-256 and CRC32 vectors", vectors));
+    do(test.add("hash HMAC vectors", keyed));
+    do(test.add("hash ownership", ownership));
+    do(test.add("hash invalid bytes", invalid));
+    do(test.run());
+}

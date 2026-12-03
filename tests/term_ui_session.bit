@@ -1,0 +1,12 @@
+use term-ui as tui;
+host {
+    tui.Screen s = tui.create(8, 3);
+    do(s >> box(0, 0, 8, 3));
+    do(tui.begin(false));
+    recover {
+        do(s >> show);
+        tui.Event e = tui.key();
+        if e >> value != "q" { do(term >> fail("expected q")); }
+    } else { do(tui.finish()); do(term >> exit(1)); }
+    do(tui.finish());
+}

@@ -1,0 +1,55 @@
+use term-ui as tui;
+use test;
+fn drawing() {
+    tui.Screen s = tui.create(10, 4), alias = s;
+    do(s >> box(0, 0, 10, 4) >> label(-1, 1, "abc") >> label(9, 2, "XYZ"));
+    do(test.eq(tui.render(s), "+--------+\nbc       |\n|        X\n+--------+"));
+    do(alias >> clear);
+    do(test.eq(tui.render(s), "          \n          \n          \n          "));
+    do(s >> label(0, 0, "Привет"));
+    do(test.eq(tui.render(s) >> split("\n") >> get(0, ""), "Привет    "));
+    return true;
+}
+fn widgets() {
+    tui.Screen s = tui.create(20, 6);
+    do(s >> menu(0, 0, ("first", "second"), 1, 10));
+    do(s >> progress(0, 2, 10, 50, 100));
+    do(s >> table(0, 3, ("Name", "N"), ("bit\t42", "long label\t7"), 5));
+    mas rows = tui.render(s) >> split("\n");
+    do(test.eq(rows >> get(1, "") >> get(0:9), "> second  "));
+    do(test.eq(rows >> get(2, "") >> get(0:9), "[####----]"));
+    do(test.eq(rows >> get(3, "") >> get(0:10), "Name  N    "));
+    do(test.eq(rows >> get(5, "") >> get(0:10), "long  7    "));
+    return true;
+}
+fn events() {
+    string esc = 27 >> char;
+    do(test.eq(tui.decode(esc + "[A") >> value, "up"));
+    do(test.eq(tui.decode(esc) >> value, "escape"));
+    do(test.eq(tui.decode("я") >> value, "я"));
+    do(test.eq(tui.decode("\r") >> value, "enter"));
+    tui.Event e = tui.decode(esc + "[<0;10;20M");
+    do(test.eq(e >> kind, "mouse")); do(test.eq(e >> x, 9)); do(test.eq(e >> y, 19));
+    do(test.is_true(e >> pressed));
+    do(test.is_false(tui.decode(esc + "[<0;10;20m") >> pressed));
+    do(test.eq(tui.decode(esc + "[<x;1;2M") >> kind, "unknown"));
+    do(test.eq(tui.decode(esc + "[<0;0;2M") >> kind, "unknown"));
+    return true;
+}
+fn invalid() {
+    do(test.fails(() -> tui.create(0, 1)));
+    tui.Screen s = tui.create(10, 5);
+    do(test.fails(() -> tui.label(s, 0, 0, (27 >> char) + "[2J")));
+    do(test.fails(() -> tui.box(s, 0, 0, 1, 1)));
+    do(test.fails(() -> tui.progress(s, 0, 0, 10, 1, 0)));
+    do(test.fails(() -> tui.menu(s, 0, 0, ("a", "b"), 2, 5)));
+    do(test.fails(() -> tui.table(s, 0, 0, ("a", "b"), ("one", "two"), 5)));
+    return true;
+}
+host {
+    do(test.add("term-ui drawing and shared aliases", drawing));
+    do(test.add("term-ui widgets", widgets));
+    do(test.add("term-ui decoded keyboard and SGR mouse", events));
+    do(test.add("term-ui invalid input", invalid));
+    do(test.run());
+}
