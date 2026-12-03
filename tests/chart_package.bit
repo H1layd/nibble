@@ -1,0 +1,48 @@
+use test;
+use chart;
+fn _nan(dec value) { return value - value; }
+fn basics() {
+    mas values = (-2, 0, 5);
+    mas labels = ("<&", "middle", "last");
+    all drawing = chart.line(values, labels, 640, 360);
+    string xml = drawing >> write;
+    do(test.is_true(xml >> contains("&lt;&amp;")));
+    do(test.is_true(xml >> contains("<circle")));
+    do(test.eq(values >> get(0, 0), -2));
+    file line_file = "line.svg", bar_file = "bar.svg";
+    do(drawing >> save(line_file));
+    do(chart.bar(values, labels, 640, 360) >> save(bar_file));
+    return true;
+}
+fn edges() {
+    mas labels = ("a", "b");
+    mas large = (1.7976931348623157e308, -1.7976931348623157e308);
+    file huge_file = "huge.svg", flat_file = "flat.svg", tiny_file = "tiny.svg", single_file = "single.svg";
+    do(chart.line(large, labels, 640, 360) >> save(huge_file));
+    mas flat = (1.7976931348623157e308, 1.7976931348623157e308);
+    do(chart.line(flat, labels, 640, 360) >> save(flat_file));
+    mas tiny = (5e-324, -5e-324);
+    do(chart.bar(tiny, labels, 640, 360) >> save(tiny_file));
+    mas single = (0);
+    mas label = ("one");
+    do(chart.line(single, label, 640, 360) >> save(single_file));
+    return true;
+}
+fn validation() {
+    mas empty = (num), labels = (string);
+    do(test.fails(() -> chart.line(empty, labels, 640, 360)));
+    mas values = (1, 2), names = ("a", "b"), short = ("a");
+    do(test.fails(() -> chart.bar(values, short, 640, 360)));
+    do(test.fails(() -> chart.line(values, names, 199, 360)));
+    do(test.fails(() -> chart.line(values, names, 640, 139)));
+    mas infinity = (1e309, 0.0), nan = (_nan(1e309), 0.0);
+    do(test.fails(() -> chart.line(infinity, names, 640, 360)));
+    do(test.fails(() -> chart.bar(nan, names, 640, 360)));
+    return true;
+}
+host {
+    do(test.add("chart geometry and escaping", basics));
+    do(test.add("chart finite numeric edges", edges));
+    do(test.add("chart rejected input", validation));
+    do(test.run());
+}

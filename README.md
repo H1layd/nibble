@@ -20,6 +20,7 @@ host { print(strx.shout("hi")); }
 | `webui` | Local browser buttons, fields and native event callbacks |
 | `image` | Raster drawing, bitmap text and BMP/PPM export |
 | `encoding` | Strict Base64 and hexadecimal on managed byte arrays |
+| `chart` | Line and bar charts as SVG, including negative values and automatic scaling |
 | `svg` | Vector documents: rectangles, circles, lines, escaped text and alpha |
 | `test` | Test registration, assertions and recover checks |
 | `strx` | Small string helpers |

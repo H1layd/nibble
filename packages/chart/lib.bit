@@ -1,0 +1,86 @@
+# use chart;
+# host {
+#     mas values = (2, 5, 3);
+#     mas labels = ("Mon", "Tue", "Wed");
+#     all picture = chart.line(values, labels, 640, 360);
+#     file target = "chart.svg";
+#     do(picture >> save(target));
+# }
+use svg;
+fn _number(all value) {
+    dec result = value * 1.0;
+    if result != result or result > 1.7976931348623157e308 or result < -1.7976931348623157e308 {
+        do(term >> fail("chart: values must be finite"));
+    }
+    return result;
+}
+fn _pixel(dec value) { return value >> fixed(0) >> num; }
+fn _draw(mas values, mas(string) labels, num width, num height, bool bars) {
+    num count = values >> sz;
+    if count == 0 or count > 10000 { do(term >> fail("chart: expected 1..10000 values")); }
+    if labels >> sz != count { do(term >> fail("chart: label count must equal value count")); }
+    if width < 200 or height < 140 or width > 1000000 or height > 1000000 {
+        do(term >> fail("chart: dimensions must be in 200..1000000 by 140..1000000"));
+    }
+    dec low = _number(values >> get(0, 0)), high = low, scale = 0.0;
+    for value in values {
+        dec n = _number(value);
+        if n < low { do(low >> ch(n)); }
+        if n > high { do(high >> ch(n)); }
+        dec magnitude = n;
+        if magnitude < 0.0 { do(magnitude >> ch(-magnitude)); }
+        if magnitude > scale { do(scale >> ch(magnitude)); }
+    }
+    if scale == 0.0 { do(scale >> ch(1.0)); }
+    dec lo = low / scale, hi = high / scale;
+    if bars {
+        if lo > 0.0 { do(lo >> ch(0.0)); }
+        if hi < 0.0 { do(hi >> ch(0.0)); }
+    }
+    if lo == hi { do(lo >> ch(lo - 0.5)); do(hi >> ch(hi + 0.5)); }
+    num left = 64, top = 32, plot_width = width - 84, plot_height = height - 88;
+    svg.Canvas d = svg.create(width, height);
+    do(d >> rect(0, 0, width, height, 0xFF0F172A));
+    for tick in 0:4 {
+        num y = top + plot_height * tick / 4;
+        do(d >> line(left, y, left + plot_width, y, 0xFF334155, 1));
+    }
+    do(d >> text(8, 16, "{high}", 0xFFCBD5E1, 10));
+    do(d >> text(8, top + plot_height + 16, "{low}", 0xFFCBD5E1, 10));
+    num zero_y = 0;
+    if bars { do(zero_y >> ch(top + _pixel((hi / (hi - lo)) * plot_height))); }
+    num previous_x = 0, previous_y = 0;
+    # At most ten labels; every value still contributes to the graph.
+    num label_step = (count + 9) / 10;
+    for i in 0:count - 1 {
+        dec n = _number(values >> get(i, 0));
+        num y = top + _pixel(((hi - n / scale) / (hi - lo)) * plot_height);
+        num x = left + plot_width / 2;
+        if bars {
+            num begin = left + plot_width * i / count;
+            num end = left + plot_width * (i + 1) / count;
+            do(x >> ch((begin + end) / 2));
+            num bar_y = y, bar_height = zero_y - y;
+            num color = 0xFF38BDF8;
+            if n < 0.0 { do(bar_y >> ch(zero_y)); do(bar_height >> ch(y - zero_y)); do(color >> ch(0xFFFB7185)); }
+            num bar_width = end - begin - 2;
+            if bar_width < 1 { do(bar_width >> ch(1)); }
+            do(d >> rect(begin + 1, bar_y, bar_width, bar_height, color));
+        } else {
+            if count > 1 { do(x >> ch(left + plot_width * i / (count - 1))); }
+            if i > 0 { do(d >> line(previous_x, previous_y, x, y, 0xFF38BDF8, 2)); }
+            if count < 100 { do(d >> circle(x, y, 3, 0xFF38BDF8)); }
+        }
+        if i % label_step == 0 or i == count - 1 {
+            string label = labels >> get(i, "");
+            if label >> sz > 18 { do(label >> ch(label >> get(0:15) + "...")); }
+            do(d >> text(x - 12, top + plot_height + 36, label, 0xFFCBD5E1, 11));
+        }
+        do(previous_x >> ch(x)); do(previous_y >> ch(y));
+    }
+    do(d >> line(left, top, left, top + plot_height, 0xFF64748B, 1));
+    do(d >> line(left, top + plot_height, left + plot_width, top + plot_height, 0xFF64748B, 1));
+    return d;
+}
+fn line(mas values, mas(string) labels, num width, num height) { return _draw(values, labels, width, height, false); }
+fn bar(mas values, mas(string) labels, num width, num height) { return _draw(values, labels, width, height, true); }

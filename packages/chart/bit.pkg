@@ -1,0 +1,7 @@
+name chart
+version 0.1.0
+entry lib.bit
+files lib.bit README.md README.ru.md
+dep svg 0.1.0
+license Apache-2.0
+released 2026-12-03
