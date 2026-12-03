@@ -15,6 +15,10 @@ host { print(strx.shout("hi")); }
 
 | Package | Purpose |
 |---|---|
+| `term-ui` | Terminal frames, menus, tables, progress and input sequence decoding |
+| `hash` | SHA-256, HMAC-SHA-256 and CRC32 |
+| `webui` | Local browser buttons, fields and native event callbacks |
+| `image` | Raster drawing, bitmap text and BMP/PPM export |
 | `encoding` | Strict Base64 and hexadecimal on managed byte arrays |
 | `svg` | Vector documents: rectangles, circles, lines, escaped text and alpha |
 | `test` | Test registration, assertions and recover checks |

@@ -1,0 +1,17 @@
+use image;
+num DONE_A = 0, DONE_B = 0;
+fn draw() {
+    for i in 1:100 {
+        image.Image d = image.create(32, 16);
+        do(d >> text(0, 0, "Aя", 0xFFFFFFFF));
+        if image.get_pixel(d, 1, 0) != 0xFFFFFFFF { do(term >> fail("font mismatch")); }
+        do(image.release(d));
+    }
+    return 1;
+}
+host {
+    thread first { do(DONE_A >> ch(draw())); }
+    thread second { do(DONE_B >> ch(draw())); }
+    do(first >> wait); do(second >> wait);
+    print(DONE_A + DONE_B);
+}

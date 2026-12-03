@@ -1,0 +1,62 @@
+use image;
+use test;
+fn drawing() {
+    image.Image d = image.create(8, 8);
+    do(d >> fill(0xFF112233) >> rect(-2, -2, 4, 4, 0xFFAABBCC));
+    do(test.eq(image.get_pixel(d, 0, 0), 0xFFAABBCC));
+    do(test.eq(image.get_pixel(d, 2, 2), 0xFF112233));
+    do(d >> line(-3, 3, 3, 3, 0xFF00FF00));
+    do(test.eq(image.get_pixel(d, 0, 3), 0xFF00FF00));
+    do(test.eq(image.get_pixel(d, 3, 3), 0xFF00FF00));
+    do(d >> circle(5, 5, 1, 0xFF0000FF));
+    do(test.eq(image.get_pixel(d, 5, 4), 0xFF0000FF));
+    do(test.eq(image.get_pixel(d, 4, 4), 0xFF112233));
+    do(image.release(d));
+    return true;
+}
+fn font() {
+    image.Image d = image.create(32, 16);
+    do(d >> text(0, 0, "Aя", 0xFFFFFFFF));
+    do(test.eq(image.get_pixel(d, 1, 0), 0xFFFFFFFF));
+    do(test.eq(image.get_pixel(d, 7, 0), 0xFFFFFFFF));
+    do(d >> text(-50, -50, "clipped", 1));
+    do(image.release(d));
+    return true;
+}
+fn formats() {
+    image.Image d = image.create(3, 2);
+    do(d >> fill(0x80112233) >> pixel(2, 1, 0xFFFFFFFF));
+    bytes bmp = image.to_bmp(d), ppm = image.to_ppm(d);
+    do(test.eq(bmp >> sz, 78));
+    do(test.eq(bmp >> read(0, "u16", "little"), 0x4D42));
+    do(test.eq(bmp >> read(22, "u32", "little"), 4294967294));
+    do(test.eq(bmp >> read(54, "u32", "little"), 0x33112233));
+    do(test.eq(ppm >> sz, 29));
+    do(bmp >> free); do(ppm >> free);
+    do(test.eq(image.get_pixel(d, 0, 0), 0x80112233));
+    do(image.release(d));
+    return true;
+}
+fn lifecycle() {
+    do(test.fails(() -> image.create(0, 1)));
+    do(test.fails(() -> image.create(8192, 8192)));
+    image.Image d = image.create(2, 2), alias = d;
+    do(test.fails(() -> image.pixel(d, 0, 0, -1)));
+    do(test.fails(() -> image.get_pixel(d, 2, 0)));
+    do(test.fails(() -> image.circle(d, 0, 0, -1, 0)));
+    file missing = "missing image parent/out.bmp";
+    do(test.fails(() -> image.save_bmp(d, missing)));
+    do(test.fails(() -> image.save_ppm(d, missing)));
+    do(image.release(alias)); do(image.release(d));
+    do(test.is_true(d >> closed));
+    do(test.fails(() -> image.fill(d, 0)));
+    do(test.fails(() -> image.to_bmp(d)));
+    return true;
+}
+host {
+    do(test.add("image pixels, clipping, lines and circles", drawing));
+    do(test.add("image bitmap font", font));
+    do(test.add("image binary formats", formats));
+    do(test.add("image errors and shared release", lifecycle));
+    do(test.run());
+}

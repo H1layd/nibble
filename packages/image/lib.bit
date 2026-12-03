@@ -1,0 +1,307 @@
+# Raster drawing and original 5x7 glyphs adapted from ui (Apache-2.0).
+# BGRA pixel bytes are owned by Image; release once through any shared alias.
+record Image:
+    bytes pixels;
+    num width;
+    num height;
+    bool closed;
+lock _font_lock;
+fn _color(num value) {
+    if value < 0 or value > 0xFFFFFFFF { do(term >> fail("image: color must be in 0x00000000..0xFFFFFFFF")); }
+}
+fn create(num width, num height) {
+    if width < 1 or width > 8192 or height < 1 or height > 8192 or width * height > 16777216 {
+        do(term >> fail("image: dimensions must be 1..8192, at most 16777216 pixels"));
+    }
+    return Image(mem >> take(width * height * 4), width, height, false);
+}
+fn _live(Image d) {
+    if d >> closed { do(term >> fail("image: drawing surface is closed")); }
+}
+fn _pixel(Image d, num x, num y, num color) {
+    if x >= 0 and y >= 0 and x < d >> width and y < d >> height {
+        do(d >> pixels >> write((y * (d >> width) + x) * 4, color, "u32", "little"));
+    }
+}
+fn rect(Image d, num x, num y, num width, num height, num color) {
+    do(_live(d));
+    do(_color(color));
+    if width <= 0 or height <= 0 { return d; }
+    num x0 = x, y0 = y, x1 = x + width, y1 = y + height;
+    if x0 < 0 { do(x0 >> ch(0)); }
+    if y0 < 0 { do(y0 >> ch(0)); }
+    if x1 > d >> width { do(x1 >> ch(d >> width)); }
+    if y1 > d >> height { do(y1 >> ch(d >> height)); }
+    for row in y0:y1 - 1 {
+        for col in x0:x1 - 1 { do(_pixel(d, col, row, color)); }
+    }
+    return d;
+}
+fn fill(Image d, num color) { return rect(d, 0, 0, d >> width, d >> height, color); }
+fn line(Image d, num x0, num y0, num x1, num y1, num color) {
+    do(_live(d));
+    do(_color(color));
+    # Reject extreme coordinates to keep arithmetic and work bounded.
+    if x0 < -32768 or y0 < -32768 or x1 < -32768 or y1 < -32768 or
+        x0 > 32768 or y0 > 32768 or x1 > 32768 or y1 > 32768 {
+        do(term >> fail("image: line coordinates must be in -32768..32768"));
+    }
+    num dx = x1 - x0, dy = y1 - y0, sx = 1, sy = 1;
+    if dx < 0 { do(dx >> ch(0 - dx)); do(sx >> ch(-1)); }
+    if dy < 0 { do(dy >> ch(0 - dy)); do(sy >> ch(-1)); }
+    num error = dx - dy;
+    while true {
+        do(_pixel(d, x0, y0, color));
+        if x0 == x1 and y0 == y1 { break; }
+        num twice = error * 2;
+        if twice > 0 - dy { do(error >> ch(error - dy)); do(x0 >> ch(x0 + sx)); }
+        if twice < dx { do(error >> ch(error + dx)); do(y0 >> ch(y0 + sy)); }
+    }
+    return d;
+}
+
+# Original 5x7 bitmap glyphs. Each row occupies five bits, left pixel first.
+map _font = (num);
+fn _init_font() {
+    do(_font >> set("A", 18842895918));
+    do(_font >> set("B", 16694887983));
+    do(_font >> set("C", 32246891582));
+    do(_font >> set("D", 16694953519));
+    do(_font >> set("E", 33321092159));
+    do(_font >> set("F", 1108837439));
+    do(_font >> set("G", 32801457214));
+    do(_font >> set("H", 18842895921));
+    do(_font >> set("I", 33424543903));
+    do(_font >> set("J", 6754148636));
+    do(_font >> set("K", 18560947505));
+    do(_font >> set("L", 33320633377));
+    do(_font >> set("M", 18842572657));
+    do(_font >> set("N", 18842703473));
+    do(_font >> set("O", 15621211694));
+    do(_font >> set("P", 1108854319));
+    do(_font >> set("Q", 23946905134));
+    do(_font >> set("R", 18561353263));
+    do(_font >> set("S", 16660235326));
+    do(_font >> set("T", 4433514655));
+    do(_font >> set("U", 15621211697));
+    do(_font >> set("V", 4648912433));
+    do(_font >> set("W", 19182306865));
+    do(_font >> set("X", 18834663985));
+    do(_font >> set("Y", 4433521201));
+    do(_font >> set("Z", 33321787935));
+    do(_font >> set("0", 15623448110));
+    do(_font >> set("1", 15170932932));
+    do(_font >> set("2", 33357578798));
+    do(_font >> set("3", 16660251151));
+    do(_font >> set("4", 8891181448));
+    do(_font >> set("5", 16660268095));
+    do(_font >> set("6", 15621129262));
+    do(_font >> set("7", 2216829471));
+    do(_font >> set("8", 15621113390));
+    do(_font >> set("9", 15587034670));
+    do(_font >> set("?", 4299440686));
+    do(_font >> set("!", 4299296900));
+    do(_font >> set(".", 4429185024));
+    do(_font >> set(",", 2285895680));
+    do(_font >> set(":", 138416256));
+    do(_font >> set("-", 1015808));
+    do(_font >> set("_", 33285996544));
+    do(_font >> set("+", 139432064));
+    do(_font >> set("/", 1143087376));
+    do(_font >> set("(", 8726317192));
+    do(_font >> set(")", 2290360450));
+    do(_font >> set("=", 32537600));
+    do(_font >> set(" ", 0));
+    do(_font >> set("Б", 16694871103));
+    do(_font >> set("Г", 1108378687));
+    do(_font >> set("Д", 19304622412));
+    do(_font >> set("Ё", 33335344138));
+    do(_font >> set("Ж", 23268047541));
+    do(_font >> set("З", 16660251151));
+    do(_font >> set("И", 18844673585));
+    do(_font >> set("Й", 18914002058));
+    do(_font >> set("Л", 18877074012));
+    do(_font >> set("П", 18842437183));
+    do(_font >> set("У", 16660776497));
+    do(_font >> set("Ф", 4444575172));
+    do(_font >> set("Ц", 18229798185));
+    do(_font >> set("Ч", 17734518321));
+    do(_font >> set("Ш", 34013370037));
+    do(_font >> set("Щ", 18242786997));
+    do(_font >> set("Ъ", 15655700547));
+    do(_font >> set("Ы", 25561908785));
+    do(_font >> set("Ь", 16694871073));
+    do(_font >> set("Э", 16660775439));
+    do(_font >> set("Ю", 10391115433));
+    do(_font >> set("Я", 18879563326));
+    do(_font >> set("А", 18842895918));
+    do(_font >> set("В", 16694887983));
+    do(_font >> set("Е", 33321092159));
+    do(_font >> set("К", 18560947505));
+    do(_font >> set("М", 18842572657));
+    do(_font >> set("Н", 18842895921));
+    do(_font >> set("О", 15621211694));
+    do(_font >> set("Р", 1108854319));
+    do(_font >> set("С", 32246891582));
+    do(_font >> set("Т", 4433514655));
+    do(_font >> set("Х", 18834663985));
+    # Lowercase aliases are explicit: string.upper only handles ASCII.
+    do(_font >> set("a", 18842895918));
+    do(_font >> set("b", 16694887983));
+    do(_font >> set("c", 32246891582));
+    do(_font >> set("d", 16694953519));
+    do(_font >> set("e", 33321092159));
+    do(_font >> set("f", 1108837439));
+    do(_font >> set("g", 32801457214));
+    do(_font >> set("h", 18842895921));
+    do(_font >> set("i", 33424543903));
+    do(_font >> set("j", 6754148636));
+    do(_font >> set("k", 18560947505));
+    do(_font >> set("l", 33320633377));
+    do(_font >> set("m", 18842572657));
+    do(_font >> set("n", 18842703473));
+    do(_font >> set("o", 15621211694));
+    do(_font >> set("p", 1108854319));
+    do(_font >> set("q", 23946905134));
+    do(_font >> set("r", 18561353263));
+    do(_font >> set("s", 16660235326));
+    do(_font >> set("t", 4433514655));
+    do(_font >> set("u", 15621211697));
+    do(_font >> set("v", 4648912433));
+    do(_font >> set("w", 19182306865));
+    do(_font >> set("x", 18834663985));
+    do(_font >> set("y", 4433521201));
+    do(_font >> set("z", 33321787935));
+    do(_font >> set("б", 16694871103));
+    do(_font >> set("г", 1108378687));
+    do(_font >> set("д", 19304622412));
+    do(_font >> set("ё", 33335344138));
+    do(_font >> set("ж", 23268047541));
+    do(_font >> set("з", 16660251151));
+    do(_font >> set("и", 18844673585));
+    do(_font >> set("й", 18914002058));
+    do(_font >> set("л", 18877074012));
+    do(_font >> set("п", 18842437183));
+    do(_font >> set("у", 16660776497));
+    do(_font >> set("ф", 4444575172));
+    do(_font >> set("ц", 18229798185));
+    do(_font >> set("ч", 17734518321));
+    do(_font >> set("ш", 34013370037));
+    do(_font >> set("щ", 18242786997));
+    do(_font >> set("ъ", 15655700547));
+    do(_font >> set("ы", 25561908785));
+    do(_font >> set("ь", 16694871073));
+    do(_font >> set("э", 16660775439));
+    do(_font >> set("ю", 10391115433));
+    do(_font >> set("я", 18879563326));
+    do(_font >> set("а", 18842895918));
+    do(_font >> set("в", 16694887983));
+    do(_font >> set("е", 33321092159));
+    do(_font >> set("к", 18560947505));
+    do(_font >> set("м", 18842572657));
+    do(_font >> set("н", 18842895921));
+    do(_font >> set("о", 15621211694));
+    do(_font >> set("р", 1108854319));
+    do(_font >> set("с", 32246891582));
+    do(_font >> set("т", 4433514655));
+    do(_font >> set("х", 18834663985));
+}
+fn text(Image d, num x, num y, string value, num color) {
+    do(_live(d));
+    do(_color(color));
+    do(_font_lock >> enter);
+    if (_font >> sz) == 0 { do(_init_font()); }
+    do(_font_lock >> leave);
+    num start = x;
+    for i in 0:(value >> sz) - 1 {
+        string ch = value >> get(i);
+        if ch == "\n" { do(x >> ch(start)); do(y >> ch(y + 9)); }
+        else {
+            num mask = _font >> get(ch, _font >> get("?"));
+            for row in 0:6 {
+                for col in 0:4 {
+                    if (mask >> shift_right(row * 5 + col) >> bit_and(1)) != 0 {
+                        do(_pixel(d, x + col, y + row, color));
+                    }
+                }
+            }
+            do(x >> ch(x + 6));
+        }
+    }
+    return d;
+}
+
+fn pixel(Image d, num x, num y, num color) { do(_live(d)); do(_color(color)); do(_pixel(d, x, y, color)); return d; }
+fn get_pixel(Image d, num x, num y) {
+    do(_live(d));
+    if x < 0 or y < 0 or x >= d >> width or y >= d >> height { do(term >> fail("image: pixel is out of bounds")); }
+    return d >> pixels >> read((y * (d >> width) + x) * 4, "u32", "little");
+}
+fn circle(Image d, num x, num y, num radius, num color) {
+    do(_live(d)); do(_color(color));
+    if x < -32768 or x > 32768 or y < -32768 or y > 32768 or radius < 0 or radius > 32768 {
+        do(term >> fail("image: circle center must be in -32768..32768, radius in 0..32768"));
+    }
+    num left = (x - radius) >> max(0), right = (x + radius) >> min((d >> width) - 1);
+    num top = (y - radius) >> max(0), bottom = (y + radius) >> min((d >> height) - 1);
+    for row in top:bottom { for col in left:right {
+        num dx = col - x, dy = row - y;
+        if dx * dx + dy * dy <= radius * radius { do(_pixel(d, col, row, color)); }
+    } }
+    return d;
+}
+fn release(Image d) {
+    if not (d >> closed) { do(d >> pixels >> free); do(d >> closed(true)); }
+}
+fn _byte(bytes input, num offset) {
+    if offset >= 0 and offset < input >> sz { return input >> get(offset); }
+    do(term >> fail("image: internal pixel offset is out of bounds")); return 0;
+}
+fn _put(bytes output, num offset, num value) {
+    if offset >= 0 and offset < output >> sz { do(output >> set(offset, value)); }
+    else { do(term >> fail("image: internal output offset is out of bounds")); }
+}
+fn to_bmp(Image d) {
+    do(_live(d));
+    num width = d >> width, height = d >> height, stride = ((width * 3 + 3) / 4) * 4;
+    num size = 54 + stride * height;
+    bytes output = mem >> take(size);
+    do(output >> write(0, 0x4D42, "u16", "little"));
+    do(output >> write(2, size, "u32", "little"));
+    do(output >> write(10, 54, "u32", "little"));
+    do(output >> write(14, 40, "u32", "little"));
+    do(output >> write(18, width, "u32", "little"));
+    do(output >> write(22, 4294967296 - height, "u32", "little"));
+    do(output >> write(26, 1, "u16", "little"));
+    do(output >> write(28, 24, "u16", "little"));
+    do(output >> write(34, stride * height, "u32", "little"));
+    for row in 0:height - 1 { for col in 0:width - 1 {
+        num source = (row * width + col) * 4, target = 54 + row * stride + col * 3;
+        for channel in 0:2 { do(_put(output, target + channel, _byte(d >> pixels, source + channel))); }
+    } }
+    return output;
+}
+fn to_ppm(Image d) {
+    do(_live(d));
+    mas header = "P6\n{d >> width} {d >> height}\n255\n" >> bytes;
+    num width = d >> width, height = d >> height, start = header >> sz;
+    bytes output = mem >> take(start + width * height * 3);
+    for i in 0:start - 1 { do(_put(output, i, header >> get(i, 0))); }
+    for row in 0:height - 1 { for col in 0:width - 1 {
+        num source = (row * width + col) * 4, target = start + (row * width + col) * 3;
+        for channel in 0:2 { do(_put(output, target + channel, _byte(d >> pixels, source + 2 - channel))); }
+    } }
+    return output;
+}
+fn save_bmp(Image d, file target) {
+    bytes output = to_bmp(d);
+    recover { do(target >> save(output)); }
+    else { string why = term >> error; do(output >> free); do(term >> fail("image: cannot save {target >> path}: {why}")); }
+    do(output >> free); return d;
+}
+fn save_ppm(Image d, file target) {
+    bytes output = to_ppm(d);
+    recover { do(target >> save(output)); }
+    else { string why = term >> error; do(output >> free); do(term >> fail("image: cannot save {target >> path}: {why}")); }
+    do(output >> free); return d;
+}

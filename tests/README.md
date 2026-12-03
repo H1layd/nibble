@@ -83,3 +83,28 @@ Unicode; tests cover shared aliases, clear and invalid operations.
 
 `--revision FULL_SHA` tests exact local package snapshots after their source commit
 exists. Python, Git and XML parsing are development tools, not package dependencies.
+
+## term-ui, hash, webui and image
+
+```sh
+python3 tools/test_more_packages.py --compiler /path/to/bitc --stage all
+```
+
+Stages `term-hash`, `webui` and `image` can run separately. `--revision FULL_SHA`
+installs the exact package files from a local commit. The tests use paths with
+spaces, compare cached files and stable locks, and compile bare package imports
+(including the explicit alias needed for term-ui).
+
+- term-ui: frame/text clipping, aliases, widgets, invalid controls, key/mouse
+  decoding and explicit terminal lifecycle with piped input. This does not claim
+  a real terminal emulator/PTY or Windows VT console test.
+- hash: SHA-256/HMAC/CRC32 known vectors, invalid inputs, input ownership and
+  independent hashlib/hmac/zlib comparisons at padding, block and long-key boundaries.
+- webui: markup and ids, a live loopback HTTP server, Unicode fields, fragmented
+  requests, Host/Origin checks, invalid lengths/headers/forms/UTF-8, recovery and
+  stop. A live browser additionally checked field edits, Greet, Fail and Stop.
+- image: raster primitives/font, aliases and release, file failures, independent
+  BMP/PPM bytes for several widths/padding cases and concurrent font initialization.
+
+JSON is still deferred by the author until recursive records are supported.
+The additions do not change the compiler/runtime or the existing web/proxy packages.

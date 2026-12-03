@@ -37,7 +37,8 @@ def main():
   for name in names:
    try:
     run([compiler,'add',name],cwd=project,env=env)
-    source=project/'main.bit';source.write_text('use '+name+';\nhost { print("installed '+name+'"); }\n')
+    alias=' as '+name.replace('-', '_') if '-' in name else ''
+    source=project/'main.bit';source.write_text('use '+name+alias+';\nhost { print("installed '+name+'"); }\n')
     binary=project/('check.exe' if os.name=='nt' else 'check')
     run([compiler,'build',source,'-o',binary],cwd=project,env=env)
     assert run([binary],cwd=project,env=env).strip()=='installed '+name

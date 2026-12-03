@@ -1,0 +1,11 @@
+use image;
+host {
+    num width = term >> args >> get(2, "3") >> num;
+    image.Image d = image.create(width, 2);
+    for y in 0:1 { for x in 0:width - 1 {
+        do(d >> pixel(x, y, 0x80000000 + (x * 31 + y) * 65536 + (y * 97 + x) * 256 + x * 7 + y));
+    } }
+    file bmp = term >> args >> get(0, "drawing.bmp"), ppm = term >> args >> get(1, "drawing.ppm");
+    do(d >> save_bmp(bmp) >> save_ppm(ppm));
+    do(image.release(d));
+}

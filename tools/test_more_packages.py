@@ -15,6 +15,7 @@ from pathlib import Path
 import platform
 import random
 import subprocess
+import struct
 import tempfile
 import zlib
 
@@ -159,6 +160,24 @@ def main():
                 output = run([build('webui_package')], cwd=project, env=env)
                 assert 'прошло 2, упало 0' in output, output
                 webui_network(build('webui_server'), project, env)
+            if 'image' in selected:
+                output = run([build('image_package')], cwd=project, env=env)
+                assert 'прошло 4, упало 0' in output, output
+                assert run([build('image_threads')], cwd=project, env=env).strip() == '2'
+                exporter = build('image_export')
+                for width in [1,2,3,4,5,7]:
+                    bmp=project/'image with spaces.bmp'; ppm=project/'image with spaces.ppm'
+                    run([exporter,bmp,ppm,width], cwd=project, env=env)
+                    raw=bmp.read_bytes(); stride=((width*3+3)//4)*4
+                    assert raw[:2]==b'BM' and struct.unpack_from('<I',raw,2)[0]==len(raw)==54+stride*2
+                    assert struct.unpack_from('<I',raw,10)[0]==54
+                    assert struct.unpack_from('<IiiHHI',raw,14)==(40,width,-2,1,24,0)
+                    expected=bytes(c for y in range(2) for x in range(width) for c in [x*31+y,y*97+x,x*7+y])
+                    assert ppm.read_bytes()==f'P6\n{width} 2\n255\n'.encode()+expected
+                    decoded=bytes(raw[54+y*stride+x*3+c] for y in range(2) for x in range(width) for c in [2,1,0])
+                    assert decoded==expected
+                    for y in range(2): assert raw[54+y*stride+width*3:54+(y+1)*stride]==bytes(stride-width*3)
+                print('image: independent BMP/PPM bytes, top-down rows, padding, colors and concurrent font init passed', flush=True)
         for name in names:
             assert 'Already installed ' in run([compiler,'add',name], cwd=project, env=env)
         assert (project/'bit.lock').read_bytes() == lock
