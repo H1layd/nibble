@@ -1,0 +1,70 @@
+use test;
+use zip;
+fn _byte(bytes b, num i) { if i >= 0 and i < b >> sz { return b >> get(i); } return -1; }
+fn _payload() {
+    bytes b = mem >> take(5);
+    do(b >> set(0, 104)); do(b >> set(1, 101)); do(b >> set(2, 108)); do(b >> set(3, 108)); do(b >> set(4, 111));
+    return b;
+}
+fn roundtrip() {
+    bytes payload = _payload(), empty = mem >> take(0);
+    mas items = (zip.Item("a", payload), zip.Item("empty", empty), zip.Item("путь/🙂.txt", payload));
+    bytes archive = zip.pack(items), same = zip.pack(items);
+    bool identical = archive >> sz == same >> sz;
+    for i in 0:(archive >> sz) - 1 { if _byte(archive, i) != _byte(same, i) { do(identical >> ch(false)); } }
+    do(same >> free); do(payload >> free); do(empty >> free);
+    mas entries = zip.list(archive);
+    bytes restored = zip.read(archive, "a", 5), unicode = zip.read(archive, "путь/🙂.txt", 5), zero = zip.read(archive, "empty", 0);
+    string text = restored >> text, unicode_text = unicode >> text;
+    num zero_size = zero >> sz;
+    do(restored >> free); do(unicode >> free); do(zero >> free);
+    file output = "packed.zip";
+    do(output >> save(archive)); do(archive >> free);
+    do(test.eq(text, "hello")); do(test.eq(unicode_text, "hello")); do(test.eq(zero_size, 0));
+    do(test.is_true(identical)); do(test.eq(entries >> sz, 3));
+    for entry in entries { do(test.is_true((entry >> filename) != "")); do(test.eq(entry >> method, 0)); }
+    return true;
+}
+fn empty_archive() {
+    mas items = (zip.Item);
+    bytes archive = zip.pack(items);
+    num size = archive >> sz, count = zip.list(archive) >> sz;
+    file output = "empty.zip"; do(output >> save(archive)); do(archive >> free);
+    do(test.eq(size, 22)); do(test.eq(count, 0));
+    return true;
+}
+fn rejected_names() {
+    bytes empty = mem >> take(0);
+    mas names = ("", "../x", "/x", "a//b", "a/./b", "a/../b", "x:y", r'a\b');
+    for name in names {
+        mas items = (zip.Item(name, empty));
+        do(test.fails(() -> zip.pack(items)));
+    }
+    mas duplicate = (zip.Item("same", empty), zip.Item("same", empty));
+    do(test.fails(() -> zip.pack(duplicate)));
+    do(empty >> free);
+    return true;
+}
+fn rejected_reads() {
+    bytes payload = _payload();
+    mas items = (zip.Item("a", payload));
+    bytes archive = zip.pack(items);
+    do(payload >> free);
+    do(test.fails(() -> zip.read(archive, "a", 4)));
+    do(test.fails(() -> zip.read(archive, "missing", 20)));
+    do(test.fails(() -> zip.read(archive, "a", -1)));
+    num directory = archive >> read((archive >> sz) - 6, "u32", "little");
+    num crc = (archive >> read(14, "u32", "little")) >> bit_xor(1);
+    do(archive >> write(14, crc, "u32", "little"));
+    do(archive >> write(directory + 16, crc, "u32", "little"));
+    for i in 1:32 { do(test.fails_with(() -> zip.read(archive, "a", 5), "zip: CRC32 mismatch")); }
+    do(archive >> free);
+    return true;
+}
+host {
+    do(test.add("zip deterministic owned roundtrip", roundtrip));
+    do(test.add("zip empty archive", empty_archive));
+    do(test.add("zip safe names and duplicates", rejected_names));
+    do(test.add("zip limits and repeated recover", rejected_reads));
+    do(test.run());
+}

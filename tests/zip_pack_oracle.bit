@@ -1,0 +1,11 @@
+use zip;
+host {
+    mas args = term >> args;
+    file input = args >> get(0, "");
+    file output = args >> get(1, "");
+    bytes data = input >> load;
+    mas items = (zip.Item(args >> get(2, "data"), data));
+    bytes archive = zip.pack(items);
+    do(output >> save(archive));
+    do(archive >> free); do(data >> free);
+}

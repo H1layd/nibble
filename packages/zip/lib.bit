@@ -1,0 +1,259 @@
+# Borrow input bytes. Free each successful read()/pack() result exactly once.
+use "inflate.bit" as inflate;
+record Entry:
+    string filename;
+    num size_bytes;
+    num compressed_bytes;
+    num method;
+    num crc;
+    num offset;
+    num flags;
+    num data_offset;
+record Item:
+    string filename;
+    bytes data;
+fn _bad(string message) { do(term >> fail("zip: {message}")); }
+fn _byte(bytes data, num at) {
+    if at >= 0 and at < data >> sz { return data >> get(at); }
+    do(_bad("byte offset is outside buffer"));
+    return 0;
+}
+fn _set(bytes data, num at, num value) {
+    if at >= 0 and at < data >> sz { do(data >> set(at, value)); return; }
+    do(_bad("byte offset is outside buffer"));
+}
+
+fn _span(bytes data, num start, num size, num limit) {
+    if limit < 0 or limit > data >> sz or start < 0 or start > limit or size < 0 or size > limit - start {
+        do(_bad("truncated or invalid archive range"));
+    }
+}
+fn _u16(bytes data, num at) { do(_span(data, at, 2, data >> sz)); return data >> read(at, "u16", "little"); }
+fn _u32(bytes data, num at) { do(_span(data, at, 4, data >> sz)); return data >> read(at, "u32", "little"); }
+fn _crc(bytes data, num start, num size) {
+    do(_span(data, start, size, data >> sz));
+    num crc = 0xFFFFFFFF;
+    for i in start:start + size - 1 {
+        do(crc >> ch(crc >> bit_xor(_byte(data, i))));
+        for bit in 1:8 {
+            num low = crc % 2;
+            do(crc >> ch(crc >> shift_right(1)));
+            if low == 1 { do(crc >> ch(crc >> bit_xor(0xEDB88320))); }
+        }
+    }
+    return crc >> bit_xor(0xFFFFFFFF);
+}
+fn _utf8(mas(num) data, bool unicode) {
+    num i = 0, count = data >> sz;
+    while i < count {
+        num lead = data >> get(i, 0), more = 0, cp = lead, minimum = 0;
+        if lead >= 128 {
+            if not unicode { do(_bad("non-ASCII names require the UTF-8 flag")); }
+            if lead >= 194 and lead <= 223 { do(more >> ch(1)); do(cp >> ch(lead - 192)); do(minimum >> ch(128)); }
+            else if lead >= 224 and lead <= 239 { do(more >> ch(2)); do(cp >> ch(lead - 224)); do(minimum >> ch(2048)); }
+            else if lead >= 240 and lead <= 244 { do(more >> ch(3)); do(cp >> ch(lead - 240)); do(minimum >> ch(65536)); }
+            else { do(_bad("invalid UTF-8 name")); }
+        }
+        if more > count - i - 1 { do(_bad("truncated UTF-8 name")); }
+        for k in 1:more {
+            num b = data >> get(i + k, 0);
+            if b < 128 or b > 191 { do(_bad("invalid UTF-8 continuation")); }
+            do(cp >> ch(cp * 64 + b - 128));
+        }
+        if cp < minimum or cp > 0x10FFFF or (cp >= 0xD800 and cp <= 0xDFFF) { do(_bad("invalid UTF-8 scalar")); }
+        do(i >> ch(i + more + 1));
+    }
+}
+fn _segment(mas(num) data, num start, num size) {
+    if size == 0 or (size == 1 and data >> get(start, 0) == 46) or
+       (size == 2 and data >> get(start, 0) == 46 and data >> get(start + 1, 0) == 46) {
+        do(_bad("unsafe entry path"));
+    }
+}
+fn _name(mas(num) data, bool unicode) {
+    num size = data >> sz;
+    if size == 0 or size > 65535 { do(_bad("entry name must contain 1..65535 bytes")); }
+    do(_utf8(data, unicode));
+    num segment = 0;
+    for i in 0:size - 1 {
+        num b = data >> get(i, 0);
+        if b < 32 or b == 127 or b == 58 or b == 92 { do(_bad("unsafe entry name")); }
+        if b == 47 { do(_segment(data, segment, i - segment)); do(segment >> ch(i + 1)); }
+    }
+    if segment < size { do(_segment(data, segment, size - segment)); }
+    return data >> text(0, size);
+}
+fn _name_at(bytes data, num start, num size, bool unicode) {
+    do(_span(data, start, size, data >> sz));
+    mas raw = (num);
+    for i in start:start + size - 1 { do(raw >> add(_byte(data, i))); }
+    return _name(raw, unicode);
+}
+fn _extra(bytes data, num start, num size) {
+    do(_span(data, start, size, data >> sz));
+    num p = start, end = start + size;
+    while p < end {
+        do(_span(data, p, 4, end));
+        num tag = _u16(data, p), length = _u16(data, p + 2);
+        do(_span(data, p + 4, length, end));
+        if tag == 1 { do(_bad("ZIP64 is not supported")); }
+        do(p >> ch(p + 4 + length));
+    }
+}
+fn _end(bytes data) {
+    num size = data >> sz;
+    if size < 22 or size > 0xFFFFFFFF { do(_bad("expected a ZIP32 archive")); }
+    num lower = size - 65557;
+    if lower < 0 { do(lower >> ch(0)); }
+    num p = size - 22;
+    while p >= lower {
+        if _u32(data, p) == 0x06054B50 and _u16(data, p + 20) == size - p - 22 { return p; }
+        do(p >> ch(p - 1));
+    }
+    do(_bad("end record not found"));
+    return 0;
+}
+fn _descriptor(bytes data, num start, num limit, num crc, num compressed, num size) {
+    if start <= limit - 16 and _u32(data, start) == 0x08074B50 and
+       _u32(data, start + 4) == crc and _u32(data, start + 8) == compressed and _u32(data, start + 12) == size { return; }
+    do(_span(data, start, 12, limit));
+    if _u32(data, start) != crc or _u32(data, start + 4) != compressed or _u32(data, start + 8) != size {
+        do(_bad("invalid data descriptor"));
+    }
+}
+fn list(bytes data) {
+    num end = _end(data);
+    if end >= 20 and _u32(data, end - 20) == 0x07064B50 { do(_bad("ZIP64 is not supported")); }
+    if _u16(data, end + 4) != 0 or _u16(data, end + 6) != 0 or _u16(data, end + 8) != _u16(data, end + 10) {
+        do(_bad("multi-disk archives are not supported"));
+    }
+    num count = _u16(data, end + 10), length = _u32(data, end + 12), start = _u32(data, end + 16);
+    do(_span(data, start, length, end));
+    if start + length != end { do(_bad("unsupported data between directory and end record")); }
+    if (count == 0 and start != 0) or (count > 0 and _u32(data, 0) != 0x04034B50) { do(_bad("archive prefixes are not supported")); }
+    if count > length / 46 { do(_bad("directory entry count exceeds its size")); }
+    mas entries = (Entry);
+    map seen = (bool);
+    num p = start;
+    for i in 1:count {
+        do(_span(data, p, 46, end));
+        if _u32(data, p) != 0x02014B50 { do(_bad("invalid central directory header")); }
+        num flags = _u16(data, p + 8), method = _u16(data, p + 10), crc = _u32(data, p + 16);
+        num compressed = _u32(data, p + 20), size = _u32(data, p + 24), names = _u16(data, p + 28);
+        num extras = _u16(data, p + 30), comment = _u16(data, p + 32), local = _u32(data, p + 42);
+        if flags >> bit_and(0xF7F1) != 0 { do(_bad("encryption or unsupported entry flags")); }
+        if method != 0 and method != 8 { do(_bad("only Store and Deflate are supported")); }
+        if _u16(data, p + 6) > 20 or size == 0xFFFFFFFF or compressed == 0xFFFFFFFF or local == 0xFFFFFFFF {
+            do(_bad("ZIP64 or unsupported entry version"));
+        }
+        if _u16(data, p + 34) != 0 { do(_bad("multi-disk entry")); }
+        do(_span(data, p + 46, names + extras + comment, end));
+        string name = _name_at(data, p + 46, names, flags >> bit_and(2048) != 0);
+        do(_extra(data, p + 46 + names, extras));
+        if seen >> get(name, false) { do(_bad("duplicate entry name")); }
+        do(seen >> set(name, true));
+        if name >> ends("/") and size != 0 { do(_bad("directory entry contains data")); }
+        if method == 0 and compressed != size { do(_bad("Store sizes differ")); }
+        do(_span(data, local, 30, start));
+        if _u32(data, local) != 0x04034B50 or _u16(data, local + 4) > 20 or
+           _u16(data, local + 6) != flags or _u16(data, local + 8) != method { do(_bad("local header differs from directory")); }
+        num local_names = _u16(data, local + 26), local_extras = _u16(data, local + 28);
+        do(_span(data, local + 30, local_names + local_extras, start));
+        if local_names != names or _name_at(data, local + 30, local_names, flags >> bit_and(2048) != 0) != name {
+            do(_bad("local filename differs from directory"));
+        }
+        do(_extra(data, local + 30 + local_names, local_extras));
+        num content = local + 30 + local_names + local_extras;
+        do(_span(data, content, compressed, start));
+        if flags >> bit_and(8) != 0 { do(_descriptor(data, content + compressed, start, crc, compressed, size)); }
+        else if _u32(data, local + 14) != crc or _u32(data, local + 18) != compressed or _u32(data, local + 22) != size {
+            do(_bad("local sizes or CRC differ from directory"));
+        }
+        do(entries >> add(Entry(name, size, compressed, method, crc, local, flags, content)));
+        do(p >> ch(p + 46 + names + extras + comment));
+    }
+    if p != end { do(_bad("unparsed central directory bytes")); }
+    return entries;
+}
+fn read(bytes data, string name, num max_bytes) {
+    if max_bytes < 0 { do(_bad("maximum output size must be nonnegative")); }
+    mas entries = list(data);
+    for entry in entries {
+        if entry >> filename == name {
+            num size = entry >> size_bytes;
+            if size > max_bytes { do(_bad("entry exceeds maximum output size")); }
+            bytes output = mem >> take(size);
+            recover {
+                if entry >> method == 0 {
+                    for i in 0:size - 1 { do(_set(output, i, _byte(data, (entry >> data_offset) + i))); }
+                } else { do(inflate.into(data, entry >> data_offset, entry >> compressed_bytes, output)); }
+                if _crc(output, 0, size) != entry >> crc { do(_bad("CRC32 mismatch")); }
+            } else {
+                do(output >> free);
+                string message = term >> error;
+                do(term >> fail(message));
+            }
+            return output;
+        }
+    }
+    do(_bad("entry not found"));
+    return mem >> take(0);
+}
+fn _w16(bytes output, num at, num value) { do(output >> write(at, value, "u16", "little")); }
+fn _w32(bytes output, num at, num value) { do(output >> write(at, value, "u32", "little")); }
+fn _write_name(bytes output, num at, mas(num) name) {
+    for i in 0:(name >> sz) - 1 { do(_set(output, at + i, name >> get(i, 0))); }
+}
+fn pack(mas(Item) items) {
+    num count = items >> sz;
+    if count > 65535 { do(_bad("ZIP32 supports at most 65535 entries")); }
+    map seen = (bool);
+    num total = 22;
+    for item in items {
+        mas name = (item >> filename) >> bytes;
+        string checked = _name(name, true);
+        if seen >> get(checked, false) { do(_bad("duplicate entry name")); }
+        do(seen >> set(checked, true));
+        num size = item >> data >> sz;
+        if size > 0xFFFFFFFE { do(_bad("ZIP64 output is not supported")); }
+        if checked >> ends("/") and size != 0 { do(_bad("directory entry contains data")); }
+        do(total >> ch(total + 76 + 2 * (name >> sz) + size));
+        if total > 0xFFFFFFFE { do(_bad("ZIP64 output is not supported")); }
+    }
+    bytes output = mem >> take(total);
+    recover {
+        mas entries = (Entry);
+        num p = 0;
+        for item in items {
+            string name = item >> filename;
+            mas raw_name = name >> bytes;
+            num size = item >> data >> sz, n = raw_name >> sz, content = p + 30 + n;
+            do(_w32(output, p, 0x04034B50)); do(_w16(output, p + 4, 20)); do(_w16(output, p + 6, 2048));
+            do(_w16(output, p + 12, 33)); do(_w32(output, p + 18, size)); do(_w32(output, p + 22, size)); do(_w16(output, p + 26, n));
+            do(_write_name(output, p + 30, raw_name));
+            for i in 0:size - 1 { do(_set(output, content + i, _byte(item >> data, i))); }
+            num crc = _crc(output, content, size);
+            do(_w32(output, p + 14, crc));
+            do(entries >> add(Entry(name, size, size, 0, crc, p, 2048, content)));
+            do(p >> ch(content + size));
+        }
+        num directory = p;
+        for entry in entries {
+            mas name = (entry >> filename) >> bytes;
+            num n = name >> sz;
+            do(_w32(output, p, 0x02014B50)); do(_w16(output, p + 4, 20)); do(_w16(output, p + 6, 20)); do(_w16(output, p + 8, 2048));
+            do(_w16(output, p + 14, 33)); do(_w32(output, p + 16, entry >> crc));
+            do(_w32(output, p + 20, entry >> size_bytes)); do(_w32(output, p + 24, entry >> size_bytes)); do(_w16(output, p + 28, n));
+            if entry >> filename >> ends("/") { do(_w32(output, p + 38, 16)); }
+            do(_w32(output, p + 42, entry >> offset)); do(_write_name(output, p + 46, name));
+            do(p >> ch(p + 46 + n));
+        }
+        do(_w32(output, p, 0x06054B50)); do(_w16(output, p + 8, count)); do(_w16(output, p + 10, count));
+        do(_w32(output, p + 12, p - directory)); do(_w32(output, p + 16, directory));
+    } else {
+        do(output >> free);
+        string message = term >> error;
+        do(term >> fail(message));
+    }
+    return output;
+}

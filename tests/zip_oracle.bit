@@ -1,0 +1,14 @@
+use zip;
+host {
+    mas args = term >> args;
+    file input = args >> get(0, "");
+    bytes data = input >> load;
+    recover {
+        bytes decoded = zip.read(data, args >> get(1, "data"), args >> get(2, "1048576") >> num);
+        file output = args >> get(3, "decoded.bin");
+        do(output >> save(decoded));
+        print(decoded >> sz);
+        do(decoded >> free);
+    } else { print("error: {term >> error}"); do(data >> free); do(term >> exit(1)); }
+    do(data >> free);
+}

@@ -1,0 +1,163 @@
+# Raw DEFLATE decoder, RFC 1951. Input/output buffers are borrowed.
+record Stream:
+    bytes source;
+    num position;
+    num bit;
+    num limit;
+    bytes output;
+    num written;
+record Tree:
+    mas(num) counts;
+    mas(num) symbols;
+    bool empty;
+mas _LENGTH = (3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258);
+mas _LEXTRA = (0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0);
+mas _DIST = (1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577);
+mas _DEXTRA = (0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13);
+mas _ORDER = (16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15);
+fn _bad(string message) { do(term >> fail("zip deflate: {message}")); }
+fn _byte(bytes data, num at) {
+    if at >= 0 and at < data >> sz { return data >> get(at); }
+    do(_bad("byte offset is outside buffer"));
+    return 0;
+}
+fn _set(bytes data, num at, num value) {
+    if at >= 0 and at < data >> sz { do(data >> set(at, value)); return; }
+    do(_bad("byte offset is outside buffer"));
+}
+
+fn _set_num(mas(num) data, num at, num value) {
+    if at >= 0 and at < data >> sz { do(data >> set(at, value)); return; }
+    do(_bad("code offset is outside array"));
+}
+fn _bits(Stream s, num count) {
+    num value = 0;
+    for i in 0:count - 1 {
+        if s >> position >= s >> limit { do(_bad("truncated bit stream")); }
+        num b = ((_byte(s >> source, s >> position)) >> shift_right(s >> bit)) >> bit_and(1);
+        do(value >> ch(value + (b >> shift_left(i))));
+        do(s >> bit((s >> bit) + 1));
+        if s >> bit == 8 { do(s >> bit(0)); do(s >> position((s >> position) + 1)); }
+    }
+    return value;
+}
+fn _tree(mas(num) lengths, bool allow_empty, bool allow_single) {
+    mas counts = (num), symbols = (num);
+    for i in 0:15 { do(counts >> add(0)); }
+    num used = 0;
+    for length in lengths {
+        if length < 0 or length > 15 { do(_bad("invalid code length")); }
+        do(_set_num(counts, length, (counts >> get(length, 0)) + 1));
+        if length > 0 { do(used >> ch(used + 1)); }
+    }
+    if used == 0 {
+        if not allow_empty { do(_bad("empty Huffman tree")); }
+        return Tree(counts, symbols, true);
+    }
+    num left = 1;
+    for length in 1:15 {
+        do(left >> ch(left * 2 - (counts >> get(length, 0))));
+        if left < 0 { do(_bad("oversubscribed Huffman tree")); }
+        for i in 0:(lengths >> sz) - 1 {
+            if lengths >> get(i, 0) == length { do(symbols >> add(i)); }
+        }
+    }
+    if left != 0 and not (allow_single and used == 1 and counts >> get(1, 0) == 1) {
+        do(_bad("incomplete Huffman tree"));
+    }
+    return Tree(counts, symbols, false);
+}
+fn _symbol(Stream s, Tree tree) {
+    if tree >> empty { do(_bad("distance used with an empty tree")); }
+    num code = 0, first = 0, index = 0;
+    for length in 1:15 {
+        do(code >> ch(code * 2 + _bits(s, 1)));
+        num count = tree >> counts >> get(length, 0);
+        if code >= first and code < first + count { return tree >> symbols >> get(index + code - first, 0); }
+        do(index >> ch(index + count));
+        do(first >> ch((first + count) * 2));
+    }
+    do(_bad("invalid Huffman code"));
+    return 0;
+}
+fn _put(Stream s, num value) {
+    if s >> written >= s >> output >> sz { do(_bad("output exceeds declared size")); }
+    do(_set(s >> output, s >> written, value));
+    do(s >> written((s >> written) + 1));
+}
+fn _compressed(Stream s, Tree literals, Tree distances) {
+    while true {
+        num symbol = _symbol(s, literals);
+        if symbol < 256 { do(_put(s, symbol)); }
+        else if symbol == 256 { break; }
+        else {
+            if symbol > 285 { do(_bad("reserved length code")); }
+            num i = symbol - 257;
+            num length = (_LENGTH >> get(i, 0)) + _bits(s, _LEXTRA >> get(i, 0));
+            num ds = _symbol(s, distances);
+            if ds > 29 { do(_bad("reserved distance code")); }
+            num distance = (_DIST >> get(ds, 0)) + _bits(s, _DEXTRA >> get(ds, 0));
+            if distance < 1 or distance > s >> written { do(_bad("back-reference precedes output")); }
+            if length > (s >> output >> sz) - (s >> written) { do(_bad("output exceeds declared size")); }
+            for k in 1:length { do(_put(s, _byte(s >> output, (s >> written) - distance))); }
+        }
+    }
+}
+fn _fixed(Stream s) {
+    mas lengths = (num), distances = (num);
+    for i in 0:287 {
+        num n = 8;
+        if i >= 144 and i <= 255 { do(n >> ch(9)); }
+        else if i >= 256 and i <= 279 { do(n >> ch(7)); }
+        do(lengths >> add(n));
+    }
+    for i in 0:31 { do(distances >> add(5)); }
+    do(_compressed(s, _tree(lengths, false, false), _tree(distances, false, false)));
+}
+fn _dynamic(Stream s) {
+    num nl = _bits(s, 5) + 257, nd = _bits(s, 5) + 1, nc = _bits(s, 4) + 4;
+    if nl > 286 { do(_bad("too many literal codes")); }
+    mas code_lengths = (num);
+    for i in 0:18 { do(code_lengths >> add(0)); }
+    for i in 0:nc - 1 { do(_set_num(code_lengths, _ORDER >> get(i, 0), _bits(s, 3))); }
+    Tree codes = _tree(code_lengths, false, false);
+    mas lengths = (num);
+    while lengths >> sz < nl + nd {
+        num symbol = _symbol(s, codes), repeat = 1, value = symbol;
+        if symbol == 16 {
+            if lengths >> sz == 0 { do(_bad("repeat has no preceding code")); }
+            do(value >> ch(lengths >> get((lengths >> sz) - 1, 0)));
+            do(repeat >> ch(_bits(s, 2) + 3));
+        } else if symbol == 17 { do(value >> ch(0)); do(repeat >> ch(_bits(s, 3) + 3)); }
+        else if symbol == 18 { do(value >> ch(0)); do(repeat >> ch(_bits(s, 7) + 11)); }
+        if repeat > nl + nd - (lengths >> sz) { do(_bad("code repeat exceeds alphabet")); }
+        for i in 1:repeat { do(lengths >> add(value)); }
+    }
+    if lengths >> get(256, 0) == 0 { do(_bad("missing end-of-block code")); }
+    mas literals = (num), distances = (num);
+    for i in 0:nl - 1 { do(literals >> add(lengths >> get(i, 0))); }
+    for i in 0:nd - 1 { do(distances >> add(lengths >> get(nl + i, 0))); }
+    do(_compressed(s, _tree(literals, false, true), _tree(distances, true, true)));
+}
+fn into(bytes input, num start, num size, bytes output) {
+    if start < 0 or size < 0 or start > input >> sz or size > (input >> sz) - start { do(_bad("invalid input range")); }
+    Stream s = Stream(input, start, 0, start + size, output, 0);
+    bool last = false;
+    while not last {
+        do(last >> ch(_bits(s, 1) == 1));
+        num kind = _bits(s, 2);
+        if kind == 0 {
+            if s >> bit != 0 { do(s >> bit(0)); do(s >> position((s >> position) + 1)); }
+            num length = _bits(s, 16), inverse = _bits(s, 16);
+            if inverse != 65535 - length { do(_bad("stored length check failed")); }
+            for i in 1:length { do(_put(s, _bits(s, 8))); }
+        } else if kind == 1 { do(_fixed(s)); }
+        else if kind == 2 { do(_dynamic(s)); }
+        else { do(_bad("reserved block type")); }
+    }
+    num consumed = s >> position;
+    if s >> bit != 0 { do(consumed >> ch(consumed + 1)); }
+    if consumed != start + size { do(_bad("trailing compressed bytes")); }
+    if s >> written != output >> sz { do(_bad("output does not match declared size")); }
+    return s >> written;
+}
