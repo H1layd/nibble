@@ -1,0 +1,32 @@
+use test;
+use datetime as dt;
+fn epoch() {
+    do(test.eq(dt.from_unix(0, 0) >> format, "1970-01-01T00:00:00Z"));
+    do(test.eq(dt.from_unix(-1, 0) >> format, "1969-12-31T23:59:59Z"));
+    do(test.eq(dt.from_unix(0, 180) >> format, "1970-01-01T03:00:00+03:00"));
+    do(test.eq(dt.parse("1970-01-01T03:00:00+03:00") >> to_unix, 0));
+    return true;
+}
+fn calendar() {
+    do(test.eq(dt.parse("2000-02-29t12:34:56z") >> format, "2000-02-29T12:34:56Z"));
+    do(test.eq(dt.parse("1900-02-28T00:00:00+00:00") >> format, "1900-02-28T00:00:00Z"));
+    do(test.eq(dt.from_unix(-62135647200, 840) >> format, "0001-01-01T00:00:00+14:00"));
+    do(test.eq(dt.from_unix(253402351199, -840) >> format, "9999-12-31T23:59:59-14:00"));
+    return true;
+}
+fn rejected() {
+    mas bad = ("", "2000-01-01", "2000-01-01T00:00:00", "1900-02-29T00:00:00Z", "2000-02-30T00:00:00Z", "0000-01-01T00:00:00Z", "2000-01-01T24:00:00Z", "2000-01-01T00:00:60Z", "2000-01-01T00:00:00.1Z", "2000-01-01T00:00:00-00:00", "2000-01-01T00:00:00+14:01", "2000-01-01T00:00:00+00:60");
+    for value in bad { do(test.fails(() -> dt.parse(value))); }
+    do(test.fails(() -> dt.from_unix(9223372036854775807, 0)));
+    do(test.fails(() -> dt.from_unix(-9223372036854775808, 0)));
+    do(test.fails(() -> dt.from_unix(0, 841)));
+    dt.DateTime invalid = dt.DateTime(2000, 13, 1, 0, 0, 0, 0);
+    do(test.fails(() -> dt.format(invalid))); do(test.fails(() -> dt.to_unix(invalid)));
+    return true;
+}
+host {
+    do(test.add("datetime epoch and fixed offsets", epoch));
+    do(test.add("datetime Gregorian boundaries", calendar));
+    do(test.add("datetime rejected input and records", rejected));
+    do(test.run());
+}

@@ -1,0 +1,102 @@
+# Civil Gregorian time, seconds precision, UTC or fixed minute offset.
+record DateTime:
+    num year;
+    num month;
+    num day;
+    num hour;
+    num minute;
+    num second;
+    num offset_minutes;
+fn _bad(string message) { do(term >> fail("datetime: {message}")); }
+fn _offset(num minutes) {
+    if minutes < -840 or minutes > 840 { do(_bad("offset must be in -840..840 minutes")); }
+}
+fn _leap(num year) { return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0); }
+fn _month_days(num year, num month) {
+    if month == 2 { if _leap(year) { return 29; } return 28; }
+    if month == 4 or month == 6 or month == 9 or month == 11 { return 30; }
+    return 31;
+}
+fn _validate(DateTime value) {
+    do(_offset(value >> offset_minutes));
+    num year = value >> year, month = value >> month, day = value >> day;
+    if year < 1 or year > 9999 { do(_bad("year must be in 1..9999")); }
+    if month < 1 or month > 12 { do(_bad("month must be in 1..12")); }
+    if day < 1 or day > _month_days(year, month) { do(_bad("invalid day for month")); }
+    if value >> hour < 0 or value >> hour > 23 or value >> minute < 0 or value >> minute > 59 or value >> second < 0 or value >> second > 59 {
+        do(_bad("invalid clock time; leap seconds are unsupported"));
+    }
+}
+fn _before_year(num year) {
+    num previous = year - 1;
+    return previous * 365 + previous / 4 - previous / 100 + previous / 400;
+}
+fn to_unix(DateTime value) {
+    do(_validate(value));
+    num days = _before_year(value >> year) - 719162;
+    for month in 1:(value >> month) - 1 { do(days >> ch(days + _month_days(value >> year, month))); }
+    do(days >> ch(days + (value >> day) - 1));
+    return days * 86400 + (value >> hour) * 3600 + (value >> minute) * 60 + (value >> second) - (value >> offset_minutes) * 60;
+}
+fn from_unix(num seconds, num offset_minutes) {
+    do(_offset(offset_minutes));
+    num shift = offset_minutes * 60;
+    if seconds < -62135596800 - shift or seconds > 253402300799 - shift { do(_bad("timestamp is outside the supported civil range")); }
+    num local = seconds + shift, days = local / 86400;
+    if local < 0 and local % 86400 != 0 { do(days >> ch(days - 1)); }
+    num remainder = local - days * 86400;
+    num absolute = days + 719162, low = 1, high = 10000;
+    while low + 1 < high {
+        num middle = (low + high) / 2;
+        if _before_year(middle) <= absolute { do(low >> ch(middle)); }
+        else { do(high >> ch(middle)); }
+    }
+    num day = absolute - _before_year(low), month = 1;
+    while day >= _month_days(low, month) { do(day >> ch(day - _month_days(low, month))); do(month >> ch(month + 1)); }
+    return DateTime(low, month, day + 1, remainder / 3600, (remainder % 3600) / 60, remainder % 60, offset_minutes);
+}
+fn _digits(mas(num) input, num start, num count) {
+    num result = 0;
+    for i in start:start + count - 1 {
+        num value = input >> get(i, 0);
+        if value < 48 or value > 57 { do(_bad("expected ASCII digits")); }
+        do(result >> ch(result * 10 + value - 48));
+    }
+    return result;
+}
+fn parse(string text) {
+    mas raw = text >> bytes;
+    num size = raw >> sz;
+    if size != 20 and size != 25 { do(_bad("expected RFC3339 with whole seconds and an explicit offset")); }
+    if raw >> get(4, 0) != 45 or raw >> get(7, 0) != 45 or
+       (raw >> get(10, 0) != 84 and raw >> get(10, 0) != 116) or raw >> get(13, 0) != 58 or raw >> get(16, 0) != 58 {
+        do(_bad("invalid RFC3339 separators"));
+    }
+    num offset = 0;
+    if size == 20 {
+        if raw >> get(19, 0) != 90 and raw >> get(19, 0) != 122 { do(_bad("expected Z or signed HH:MM offset")); }
+    } else {
+        num sign = raw >> get(19, 0);
+        if (sign != 43 and sign != 45) or raw >> get(22, 0) != 58 { do(_bad("invalid offset syntax")); }
+        num hours = _digits(raw, 20, 2), minutes = _digits(raw, 23, 2);
+        if minutes > 59 { do(_bad("invalid offset minutes")); }
+        do(offset >> ch(hours * 60 + minutes));
+        if sign == 45 {
+            if offset == 0 { do(_bad("unknown offset -00:00 cannot be represented")); }
+            do(offset >> ch(0 - offset));
+        }
+    }
+    DateTime value = DateTime(_digits(raw, 0, 4), _digits(raw, 5, 2), _digits(raw, 8, 2), _digits(raw, 11, 2), _digits(raw, 14, 2), _digits(raw, 17, 2), offset);
+    do(_validate(value));
+    return value;
+}
+fn _pad(num value, num width) { return "{value}" >> pad_left(width, "0"); }
+fn format(DateTime value) {
+    do(_validate(value));
+    string result = "{_pad(value >> year, 4)}-{_pad(value >> month, 2)}-{_pad(value >> day, 2)}T{_pad(value >> hour, 2)}:{_pad(value >> minute, 2)}:{_pad(value >> second, 2)}";
+    num offset = value >> offset_minutes;
+    if offset == 0 { return result + "Z"; }
+    string sign = "+";
+    if offset < 0 { do(sign >> ch("-")); do(offset >> ch(0 - offset)); }
+    return result + sign + _pad(offset / 60, 2) + ":" + _pad(offset % 60, 2);
+}

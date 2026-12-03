@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Install chart/zip/datetime offline and check package suites and format oracles."""
-import argparse,contextlib,io,json,math,os,platform,random,struct,subprocess,tempfile,warnings,zipfile,zlib,xml.etree.ElementTree as ET
+import argparse,contextlib,datetime,io,json,math,os,platform,random,struct,subprocess,tempfile,warnings,zipfile,zlib,xml.etree.ElementTree as ET
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 
@@ -129,8 +129,33 @@ def check_zip(project,oracle,packer,env):
  check(stream.getvalue(),b'comment')
  print(f'zip: {checks} Python/zlib cases, metadata, descriptors, CRC, limits, UTF-8 and malformed trees passed',flush=True)
 
+def check_datetime(project,oracle,env):
+ rng=random.Random(3339);rows=[];expected=[];epoch=datetime.date(1970,1,1).toordinal()
+ def add(day,clock,offset):
+  value=datetime.date.fromordinal(day);hours,tail=divmod(clock,3600);minutes,seconds=divmod(tail,60)
+  suffix='Z' if offset==0 else ('+' if offset>0 else '-')+f'{abs(offset)//60:02d}:{abs(offset)%60:02d}'
+  text=f'{value.year:04d}-{value.month:02d}-{value.day:02d}T{hours:02d}:{minutes:02d}:{seconds:02d}'+suffix
+  stamp=(day-epoch)*86400+clock-offset*60
+  rows.append(f'from {stamp} {offset}');expected.append(f'{text}|{stamp}|{stamp}')
+  rows.append('parse '+text);expected.append(f'{text}|{stamp}|{stamp}')
+ for year in [1,4,100,400,1582,1600,1700,1800,1900,1969,1970,2000,2100,2400,9999]:
+  for month,day in [(1,1),(2,28),(3,1),(12,31)]:
+   for clock in [0,86399]:
+    for offset in [-840,-1,0,1,840]:add(datetime.date(year,month,day).toordinal(),clock,offset)
+ for i in range(1000):add(rng.randint(1,datetime.date.max.toordinal()),rng.randrange(86400),rng.randint(-840,840))
+ source=project/'calendar cases.txt';source.write_text('\n'.join(rows)+'\n')
+ actual=run([oracle,source],cwd=project,env=env).splitlines();assert actual==expected,next(((i,a,b) for i,(a,b) in enumerate(zip(actual,expected)) if a!=b),(len(actual),len(expected)))
+ bad=['parse '+t for t in ['1900-02-29T00:00:00Z','2000-02-30T00:00:00Z','2000-00-01T00:00:00Z','2000-13-01T00:00:00Z','2000-01-00T00:00:00Z','2000-01-01T24:00:00Z','2000-01-01T00:60:00Z','2000-01-01T00:00:60Z','0000-01-01T00:00:00Z','2000-01-01T00:00:00.0Z','2000-01-01T00:00:00-00:00','2000-01-01T00:00:00+14:01','2000-01-01T00:00:00+00:60','2000-01-01T00:00:00-15:00','2000-01-01 00:00:00Z','2000-01-01T00:00:00Zx']]
+ for offset in [-840,0,840]:
+  bad += [f'from {-62135596800-offset*60-1} {offset}',f'from {253402300799-offset*60+1} {offset}']
+ bad += ['from 9223372036854775807 0','from -9223372036854775808 0','from 0 841','from 0 -841','from 0 9223372036854775807']
+ for row in bad:
+  source.write_text(row+'\n');r=subprocess.run([str(oracle),str(source)],cwd=project,env=env,capture_output=True,text=True,timeout=60)
+  assert r.returncode==1 and 'error: datetime:' in r.stdout,(row,r.stdout,r.stderr,r.returncode)
+ print(f'datetime: {len(expected)} Python calendar comparisons and {len(bad)} invalid/range cases passed',flush=True)
+
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--compiler',type=Path,required=True);p.add_argument('--revision');p.add_argument('--stage',choices=['chart','zip','all'],default='chart');a=p.parse_args()
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--compiler',type=Path,required=True);p.add_argument('--revision');p.add_argument('--stage',choices=['chart','zip','datetime','all'],default='chart');a=p.parse_args()
  compiler=a.compiler.resolve()
  with tempfile.TemporaryDirectory(prefix='bit next packages ') as tmp:
   work=Path(tmp);origin=ROOT;sha=a.revision or '1'*40
@@ -139,8 +164,8 @@ def main():
    origin=work/'snapshot'
    for name in run(['git','ls-tree','-r','--name-only',sha,'--','packages'],cwd=ROOT).splitlines():
     dest=origin/name;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(subprocess.check_output(['git','show',sha+':'+name],cwd=ROOT))
-  selected=['chart','zip'] if a.stage=='all' else [a.stage]
-  names=['test']+(['svg','chart'] if 'chart' in selected else [])+(['zip'] if 'zip' in selected else []);index=work/'offline index';index.mkdir();(index/'names').write_text('\n'.join(names)+'\n')
+  selected=['chart','zip','datetime'] if a.stage=='all' else [a.stage]
+  names=['test']+(['svg','chart'] if 'chart' in selected else [])+(['zip'] if 'zip' in selected else [])+(['datetime'] if 'datetime' in selected else []);index=work/'offline index';index.mkdir();(index/'names').write_text('\n'.join(names)+'\n')
   for name in names:
    manifest=(origin/'packages'/name/'bit.pkg').read_text();version=next(r.split()[1] for r in manifest.splitlines() if r.startswith('version '))
    (index/name).write_text(f'{version} {json.dumps(str(origin))} {sha} packages/{name}\n')
@@ -154,13 +179,16 @@ def main():
    for group in selected:
     source=project/(group+'_package.bit');source.write_text((ROOT/'tests'/(group+'_package.bit')).read_text());binary=work/(group+('.exe' if os.name=='nt' else ''))
     binary.unlink(missing_ok=True);run([compiler,'build',source,*target,'-o',binary],cwd=project,env=env)
-    output=run([binary],cwd=project,env=env);expected=3 if group=='chart' else 4;assert f'прошло {expected}, упало 0' in output,output
+    output=run([binary],cwd=project,env=env);expected=4 if group=='zip' else 3;assert f'прошло {expected}, упало 0' in output,output
     if group=='chart':check_chart(project)
-    else:
+    elif group=='zip':
      source=project/'zip_oracle.bit';source.write_text((ROOT/'tests/zip_oracle.bit').read_text());oracle=work/('zip-oracle'+('.exe' if os.name=='nt' else ''))
      oracle.unlink(missing_ok=True);run([compiler,'build',source,*target,'-o',oracle],cwd=project,env=env)
      source=project/'zip_pack_oracle.bit';source.write_text((ROOT/'tests/zip_pack_oracle.bit').read_text());packer=work/('zip-packer'+('.exe' if os.name=='nt' else ''))
      packer.unlink(missing_ok=True);run([compiler,'build',source,*target,'-o',packer],cwd=project,env=env);check_zip(project,oracle,packer,env)
+    else:
+     source=project/'datetime_oracle.bit';source.write_text((ROOT/'tests/datetime_oracle.bit').read_text());oracle=work/('datetime-oracle'+('.exe' if os.name=='nt' else ''))
+     oracle.unlink(missing_ok=True);run([compiler,'build',source,*target,'-o',oracle],cwd=project,env=env);check_datetime(project,oracle,env)
     print(group+': package suites passed',target,flush=True)
   lock=(project/'bit.lock').read_bytes();assert 'Already installed ' in run([compiler,'add',selected[0]],cwd=project,env=env);assert (project/'bit.lock').read_bytes()==lock
   print('offline manifests, dependency install and stable repeated add passed',flush=True)

@@ -1,0 +1,15 @@
+use datetime as dt;
+host {
+    file input = term >> args >> get(0, "");
+    for row in input >> lines {
+        mas fields = row >> split(" ");
+        recover {
+            dt.DateTime value = dt.from_unix(0, 0);
+            if fields >> get(0, "") == "from" {
+                do(value >> ch(dt.from_unix(fields >> get(1, "") >> num, fields >> get(2, "") >> num)));
+            } else { do(value >> ch(dt.parse(fields >> get(1, "")))); }
+            string text = dt.format(value);
+            print("{text}|{dt.to_unix(value)}|{dt.to_unix(dt.parse(text))}");
+        } else { print("error: {term >> error}"); do(term >> exit(1)); }
+    }
+}
