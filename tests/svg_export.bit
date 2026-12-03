@@ -1,0 +1,11 @@
+use svg;
+host {
+    svg.Canvas d = svg.create(320, 120);
+    do(d >> rect(-2, 0, 320, 120, 0xFF18202A));
+    do(d >> circle(40, 60, 16, 0x80445566));
+    do(d >> line(0, 0, 320, 120, 0xFF00FF00, 2));
+    do(d >> text(16, 64, "Привет 😀 <&>\"'", 0xFFFFFFFF, 24));
+    file output = term >> args >> get(0, "drawing.svg");
+    do(d >> save(output));
+    print(svg.write(d));
+}

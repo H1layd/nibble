@@ -11,6 +11,22 @@ use strx;
 host { print(strx.shout("hi")); }
 ```
 
+## Packages
+
+| Package | Purpose |
+|---|---|
+| `encoding` | Strict Base64 and hexadecimal on managed byte arrays |
+| `svg` | Vector documents: rectangles, circles, lines, escaped text and alpha |
+| `test` | Test registration, assertions and recover checks |
+| `strx` | Small string helpers |
+| `web` | HTTP server helpers |
+| `proxy` | Proxy helpers |
+| `ui` | Immediate-mode raster interface, native window on Windows |
+
+Package API guides live in `packages/<name>/README.md` and `README.ru.md` where available.
+New package versions become installable from the public index only after their source
+commit and then the index commit have been pushed.
+
 ## Layout
 
 - `index/names` — every package name, one per line (used by `bitc search`).

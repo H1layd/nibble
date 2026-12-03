@@ -1,0 +1,46 @@
+use encoding;
+use test;
+fn vectors() {
+    mas plain = ("", "f", "fo", "foo", "foob", "fooba", "foobar", "Привет 😀");
+    mas encoded = ("", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy", "0J/RgNC40LLQtdGCIPCfmIA=");
+    for i in 0:(plain >> sz) - 1 {
+        string source = plain >> get(i, "");
+        do(test.eq(encoding.base64_encode(source >> bytes), encoded >> get(i, "")));
+        mas decoded = encoding.base64_decode(encoded >> get(i, ""));
+        do(test.eq(decoded >> text(0, decoded >> sz), source));
+    }
+    return true;
+}
+fn binary() {
+    mas data = (num);
+    for i in 0:255 { do(data >> add(i)); }
+    mas decoded = encoding.base64_decode(encoding.base64_encode(data));
+    do(test.eq(decoded >> sz, 256));
+    do(test.eq(data >> encoding.hex_encode, encoding.hex_encode(data)));
+    for i in 0:255 { do(test.eq(decoded >> get(i, -1), i)); }
+    do(test.eq(encoding.hex_encode(encoding.hex_decode("00abCDff")), "00abcdff"));
+    do(test.eq(encoding.hex_encode((num)), ""));
+    do(test.eq(encoding.hex_decode("") >> sz, 0));
+    return true;
+}
+fn invalid_base64() {
+    for bad in ("Zg", "Zg=", "Zh==", "Zm9=", "====", "=AAA", "A===", "AAA=AAAA", "AA==AAAA", "AAAA====", "AAAA\n", "Zm-9", "Zm_9", "яAAA", "AA A", "AA\tA") {
+        do(test.fails(() -> encoding.base64_decode(bad)));
+    }
+    return true;
+}
+fn invalid_bytes() {
+    do(test.fails(() -> encoding.base64_encode((-1, 0))));
+    do(test.fails(() -> encoding.base64_encode((256, 0))));
+    do(test.fails(() -> encoding.hex_encode((1, -1))));
+    do(test.fails(() -> encoding.hex_encode((256, 0))));
+    for bad in ("f", "0x", " 0", "ff ", "ф0", "0\n") { do(test.fails(() -> encoding.hex_decode(bad))); }
+    return true;
+}
+host {
+    do(test.add("encoding RFC vectors and UTF-8", vectors));
+    do(test.add("encoding all byte values and empty input", binary));
+    do(test.add("encoding rejects noncanonical Base64", invalid_base64));
+    do(test.add("encoding rejects invalid bytes and hex", invalid_bytes));
+    do(test.run());
+}

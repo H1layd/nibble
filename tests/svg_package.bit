@@ -1,0 +1,54 @@
+use svg;
+use test;
+fn shapes() {
+    svg.Canvas d = svg.create(120, 80);
+    do(d >> rect(-2, 0, 120, 80, 0xFF112233) >> circle(30, 40, 10, 0x80445566) >> line(0, 0, 100, 70, 0x00010203, 2));
+    string result = svg.write(d);
+    do(test.is_true(result >> find("#112233") >= 0));
+    do(test.is_true(result >> find("fill-opacity=\"0.501961\"") >= 0));
+    do(test.is_true(result >> find("stroke-opacity=\"0.000000\"") >= 0));
+    do(test.is_true(result >> find("viewBox=\"0 0 120 80\"") >= 0));
+    do(test.eq(svg.write(d), result));
+    do(test.eq(d >> svg.write, result));
+    return true;
+}
+fn escaping() {
+    do(test.eq(svg.escape("<&>\"'"), "&lt;&amp;&gt;&quot;&apos;"));
+    do(test.eq(svg.escape("Привет 😀\n\t"), "Привет 😀\n\t"));
+    do(test.fails(() -> svg.escape(1 >> char)));
+    do(test.fails(() -> svg.escape(0xFFFE >> char)));
+    svg.Canvas d = svg.create(1, 1);
+    do(d >> text(0, 0, r'</text><script>alert("x")</script>', 0xFFFFFFFF, 12));
+    do(test.eq(svg.write(d) >> find("<script>"), -1));
+    return true;
+}
+fn aliases() {
+    svg.Canvas d = svg.create(10, 10), alias = d;
+    string empty = svg.write(d);
+    do(alias >> rect(1, 2, 3, 4, 0xFFFFFFFF));
+    do(test.ne(svg.write(d), empty));
+    do(alias >> clear);
+    do(test.eq(svg.write(d), empty));
+    return true;
+}
+fn invalid() {
+    do(test.fails(() -> svg.create(0, 1)));
+    do(test.fails(() -> svg.create(1, -1)));
+    do(test.fails(() -> svg.create(1000001, 1)));
+    svg.Canvas d = svg.create(10, 10);
+    do(test.fails(() -> svg.rect(d, 0, 0, -1, 1, 0)));
+    do(test.fails(() -> svg.rect(d, 1000001, 0, 1, 1, 0)));
+    do(test.fails(() -> svg.circle(d, 0, 0, -1, 0)));
+    do(test.fails(() -> svg.line(d, 0, 0, 1, 1, -1, 1)));
+    do(test.fails(() -> svg.text(d, 0, 0, "x", 0x100000000, 12)));
+    do(test.fails(() -> svg.text(d, 0, 0, "x", 0, 0)));
+    do(test.eq(d >> parts >> sz, 0));
+    return true;
+}
+host {
+    do(test.add("svg shapes, alpha and deterministic output", shapes));
+    do(test.add("svg XML escaping and UTF-8", escaping));
+    do(test.add("svg shared canvas and clear", aliases));
+    do(test.add("svg invalid arguments leave canvas unchanged", invalid));
+    do(test.run());
+}

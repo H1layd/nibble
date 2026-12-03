@@ -1,0 +1,83 @@
+# use svg;
+# host {
+#     svg.Canvas d = svg.create(320, 120);
+#     do(d >> rect(0, 0, 320, 120, 0xFF18202A));
+#     do(d >> text(16, 64, "Hello, bit", 0xFFFFFFFF, 24));
+#     file output = "hello.svg";
+#     do(d >> save(output));
+# }
+record Canvas:
+    num width;
+    num height;
+    mas(string) parts;
+fn _extent(num value) {
+    if value < 0 or value > 1000000 { do(term >> fail("svg: extent must be in 0..1000000")); }
+    return value;
+}
+fn _coordinate(num value) {
+    if value < -1000000 or value > 1000000 { do(term >> fail("svg: coordinate must be in -1000000..1000000")); }
+    return value;
+}
+fn create(num width, num height) {
+    do(_extent(width)); do(_extent(height));
+    if width == 0 or height == 0 { do(term >> fail("svg: canvas dimensions must be positive")); }
+    mas parts = (string);
+    return Canvas(width, height, parts);
+}
+fn _paint(num color, string attribute) {
+    if color < 0 or color > 0xFFFFFFFF { do(term >> fail("svg: color must be in 0x00000000..0xFFFFFFFF")); }
+    string rgb = color >> bit_and(0xFFFFFF) >> hex(6);
+    num alpha = color >> shift_right(24);
+    string opacity = (alpha / 255.0) >> fixed(6);
+    return "{attribute}=\"#{rgb}\" {attribute}-opacity=\"{opacity}\"";
+}
+fn escape(string value) {
+    for i in 0:(value >> sz) - 1 {
+        num c = value >> get(i) >> code;
+        if (c < 32 and c != 9 and c != 10 and c != 13) or
+            (c >= 0xD800 and c <= 0xDFFF) or c == 0xFFFE or c == 0xFFFF or c > 0x10FFFF {
+            do(term >> fail("svg: character is not allowed in XML 1.0"));
+        }
+    }
+    return value >> replace("&", "&amp;") >> replace("<", "&lt;") >> replace(">", "&gt;") >> replace("\"", "&quot;") >> replace("'", "&apos;");
+}
+fn rect(Canvas d, num x, num y, num width, num height, num color) {
+    do(_coordinate(x)); do(_coordinate(y)); do(_extent(width)); do(_extent(height));
+    string paint = _paint(color, "fill");
+    do(d >> parts >> add("<rect x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" {paint}/>"));
+    return d;
+}
+fn circle(Canvas d, num x, num y, num radius, num color) {
+    do(_coordinate(x)); do(_coordinate(y)); do(_extent(radius));
+    string paint = _paint(color, "fill");
+    do(d >> parts >> add("<circle cx=\"{x}\" cy=\"{y}\" r=\"{radius}\" {paint}/>"));
+    return d;
+}
+fn line(Canvas d, num x0, num y0, num x1, num y1, num color, num width) {
+    do(_coordinate(x0)); do(_coordinate(y0)); do(_coordinate(x1)); do(_coordinate(y1)); do(_extent(width));
+    string paint = _paint(color, "stroke");
+    do(d >> parts >> add("<line x1=\"{x0}\" y1=\"{y0}\" x2=\"{x1}\" y2=\"{y1}\" stroke-width=\"{width}\" {paint}/>"));
+    return d;
+}
+fn text(Canvas d, num x, num y, string value, num color, num size) {
+    do(_coordinate(x)); do(_coordinate(y)); do(_extent(size));
+    if size == 0 { do(term >> fail("svg: font size must be positive")); }
+    string paint = _paint(color, "fill"), content = escape(value);
+    do(d >> parts >> add("<text x=\"{x}\" y=\"{y}\" font-family=\"sans-serif\" font-size=\"{size}\" {paint}>{content}</text>"));
+    return d;
+}
+fn clear(Canvas d) {
+    mas empty = (string);
+    do(d >> parts(empty));
+    return d;
+}
+fn write(Canvas d) {
+    do(_extent(d >> width)); do(_extent(d >> height));
+    if d >> width == 0 or d >> height == 0 { do(term >> fail("svg: canvas dimensions must be positive")); }
+    string content = d >> parts >> join("\n");
+    return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{d >> width}\" height=\"{d >> height}\" viewBox=\"0 0 {d >> width} {d >> height}\">\n{content}\n</svg>\n";
+}
+fn save(Canvas d, file target) {
+    do(target >> write(write(d)));
+    return d;
+}

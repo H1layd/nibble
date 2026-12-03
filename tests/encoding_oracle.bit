@@ -1,0 +1,7 @@
+use encoding;
+host {
+    mas data = encoding.hex_decode(term >> args >> get(0, ""));
+    string encoded = encoding.base64_encode(data);
+    print(encoded);
+    print(encoding.hex_encode(encoding.base64_decode(encoded)));
+}

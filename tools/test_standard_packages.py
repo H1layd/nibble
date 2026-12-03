@@ -69,9 +69,9 @@ def offline(compiler, work, revision):
     project = work / 'project space'
     nested = project / 'nested'
     nested.mkdir(parents=True)
-    env = dict(os.environ, BIT_HOME=str(work / 'package cache'), BIT_NIBBLE_INDEX=str(index))
+    env = dict(os.environ, BIT_HOME=str(work / 'package cache'), BIT_NIBBLE_INDEX=str(index), BIT_PLAIN="1", BIT_NO_UPDATE_CHECK="1")
     assert run([compiler, 'search'], cwd=project, env=env).strip() == 'test 0.1.1'
-    assert run([compiler, 'add', 'test'], cwd=project, env=env).strip() == 'test 0.1.1'
+    assert 'Installed test@0.1.1' in run([compiler, 'add', 'test'], cwd=project, env=env)
     locked = (project / 'bit.lock').read_text(encoding='utf-8')
     assert 'test 0.1.1' in locked
     cached = list((work / 'package cache').rglob('lib.bit'))

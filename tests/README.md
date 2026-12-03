@@ -66,3 +66,20 @@ remains in the index unchanged; 0.1.1 fixes its invalid free-function upper call
 
 Standalone test import and a run with no registrations are separate regressions.
 The runner stores callbacks and names in arrays and releases the suite after run.
+
+## encoding and svg
+
+```sh
+python3 tools/test_encoding_svg.py --compiler /path/to/bitc
+```
+
+This installs encoding/svg/test through a temporary offline index in paths with
+spaces, checks cached manifest files and repeat installation, and runs four suites
+per package on each native architecture. Encoding is compared with Python's Base64
+and hex for empty, UTF-8, all-byte and deterministic random/boundary inputs. Strict
+padding, unused trailing bits, invalid characters and byte ranges are covered.
+SVG output is independently parsed as XML, including geometry, alpha and escaped
+Unicode; tests cover shared aliases, clear and invalid operations.
+
+`--revision FULL_SHA` tests exact local package snapshots after their source commit
+exists. Python, Git and XML parsing are development tools, not package dependencies.

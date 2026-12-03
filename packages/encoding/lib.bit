@@ -1,0 +1,89 @@
+# use encoding;
+# host {
+#     print(encoding.base64_encode("hello" >> bytes));
+#     mas decoded = encoding.base64_decode("aGVsbG8=");
+#     print(decoded >> text(0, decoded >> sz));
+# }
+# Inputs and decoded results use managed mas(num), one value in 0..255 per byte.
+fn _byte(num value) {
+    if value < 0 or value > 255 { do(term >> fail("encoding: byte must be in 0..255")); }
+    return value;
+}
+fn hex_encode(mas(num) data) {
+    mas parts = (string);
+    for value in data { do(parts >> add(_byte(value) >> hex(2))); }
+    return parts >> join("");
+}
+fn _digit(num c) {
+    if c >= 48 and c <= 57 { return c - 48; }
+    if c >= 65 and c <= 70 { return c - 55; }
+    if c >= 97 and c <= 102 { return c - 87; }
+    do(term >> fail("encoding: invalid hex digit"));
+    return 0;
+}
+fn hex_decode(string value) {
+    mas input = value >> bytes;
+    if input >> sz % 2 != 0 { do(term >> fail("encoding: hex requires an even number of digits")); }
+    mas output = (num);
+    num i = 0;
+    while i < input >> sz {
+        do(output >> add(_digit(input >> get(i, 0)) * 16 + _digit(input >> get(i + 1, 0))));
+        do(i >> ch(i + 2));
+    }
+    return output;
+}
+fn base64_encode(mas(num) data) {
+    string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    mas parts = (string);
+    num i = 0, count = data >> sz;
+    while i < count {
+        num a = _byte(data >> get(i, 0));
+        num b = _byte(data >> get(i + 1, 0));
+        num c = _byte(data >> get(i + 2, 0));
+        string tail = "==";
+        if i + 2 < count {
+            do(tail >> ch((alphabet >> get((b % 16) * 4 + c / 64)) + (alphabet >> get(c % 64))));
+        } else if i + 1 < count { do(tail >> ch((alphabet >> get((b % 16) * 4)) + "=")); }
+        do(parts >> add((alphabet >> get(a / 4)) + (alphabet >> get((a % 4) * 16 + b / 16)) + tail));
+        do(i >> ch(i + 3));
+    }
+    return parts >> join("");
+}
+fn _sextet(num c) {
+    if c >= 65 and c <= 90 { return c - 65; }
+    if c >= 97 and c <= 122 { return c - 71; }
+    if c >= 48 and c <= 57 { return c + 4; }
+    if c == 43 { return 62; }
+    if c == 47 { return 63; }
+    do(term >> fail("encoding: invalid Base64 character"));
+    return 0;
+}
+fn base64_decode(string value) {
+    mas input = value >> bytes;
+    num count = input >> sz;
+    if count % 4 != 0 { do(term >> fail("encoding: Base64 length must be a multiple of four")); }
+    mas output = (num);
+    num i = 0;
+    while i < count {
+        num a = _sextet(input >> get(i, 0)), b = _sextet(input >> get(i + 1, 0));
+        num c = input >> get(i + 2, 0), d = input >> get(i + 3, 0);
+        num padding = 0;
+        if c == 61 {
+            if d != 61 or i + 4 != count or b % 16 != 0 {
+                do(term >> fail("encoding: invalid Base64 padding"));
+            }
+            do(c >> ch(0)); do(d >> ch(0)); do(padding >> ch(2));
+        } else {
+            do(c >> ch(_sextet(c)));
+            if d == 61 {
+                if i + 4 != count or c % 4 != 0 { do(term >> fail("encoding: invalid Base64 padding")); }
+                do(d >> ch(0)); do(padding >> ch(1));
+            } else { do(d >> ch(_sextet(d))); }
+        }
+        do(output >> add(a * 4 + b / 16));
+        if padding < 2 { do(output >> add((b % 16) * 16 + c / 4)); }
+        if padding == 0 { do(output >> add((c % 4) * 64 + d)); }
+        do(i >> ch(i + 4));
+    }
+    return output;
+}
