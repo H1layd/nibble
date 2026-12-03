@@ -1,7 +1,11 @@
 encoding
+hash
+image
 proxy
 strx
 svg
+term-ui
 test
 ui
 web
+webui
