@@ -1,0 +1,50 @@
+use cli;
+use test;
+
+fn eq_form() {
+    cli.Args a = cli.parse(("--name=Bit", "x"));
+    do(test.eq(a >> cli.opt("name", "?"), "Bit"));
+    return test.eq(a >> cli.positional >> join(","), "x");
+}
+fn space_form() {
+    cli.Args a = cli.parse(("--name", "Ann", "x"));
+    do(test.eq(a >> cli.opt("name", "?"), "Ann"));
+    return test.eq(a >> cli.positional >> join(","), "x");
+}
+fn flag_before_flag() {
+    cli.Args a = cli.parse(("--verbose", "--debug"));
+    do(test.is_true(a >> cli.flag("verbose")));
+    return test.is_true(a >> cli.flag("debug"));
+}
+fn known_flag() {
+    cli.Args a = cli.parse_with(("--debug", "file.txt"), ("debug",));
+    do(test.is_true(a >> cli.flag("debug")));
+    return test.eq(a >> cli.positional >> join(","), "file.txt");
+}
+fn separator() {
+    cli.Args a = cli.parse(("--verbose", "--", "--name", "x"));
+    do(test.is_true(a >> cli.flag("verbose")));
+    do(test.is_false(a >> cli.has("name")));
+    return test.eq(a >> cli.positional >> join(","), "--name,x");
+}
+fn empty() {
+    cli.Args a = cli.parse((string));
+    do(test.is_false(a >> cli.flag("verbose")));
+    do(test.eq(a >> cli.opt("name", "world"), "world"));
+    return test.eq(a >> cli.positional >> sz, 0);
+}
+fn empty_value() {
+    cli.Args a = cli.parse(("--name=",));
+    do(test.is_true(a >> cli.has("name")));
+    return test.eq(a >> cli.opt("name", "?"), "");
+}
+host {
+    do(test.add("cli --key=value", eq_form));
+    do(test.add("cli --key value", space_form));
+    do(test.add("cli flag before flag", flag_before_flag));
+    do(test.add("cli known flag keeps positional", known_flag));
+    do(test.add("cli -- separator", separator));
+    do(test.add("cli empty argv", empty));
+    do(test.add("cli empty value", empty_value));
+    do(test.run());
+}

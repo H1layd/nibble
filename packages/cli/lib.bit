@@ -1,0 +1,73 @@
+# cli: разбор аргументов командной строки.
+# --name value  или  --name=value  -> опция
+# --flag                            -> булев флаг (нет значения, следующий токен начинается с "--"
+#                                      или имя передано в parse_with как известный флаг)
+# --                                 -> всё, что дальше, идёт в позиционные аргументы
+# остальные токены                  -> позиционные аргументы
+
+record Args:
+    map(bool) flags;
+    map(string) opts;
+    mas(string) rest;
+
+fn parse(mas argv) {
+    return parse_with(argv, (string));
+}
+
+# known_flags: имена, которые всегда булевы и не забирают следующий токен как значение.
+fn parse_with(mas argv, mas known_flags) {
+    map flags = (bool);
+    map opts = (string);
+    mas rest = (string);
+    num i = 0;
+    num n = argv >> sz;
+    while i < n {
+        string tok = argv >> get(i, "");
+        if tok >> starts("--") {
+            if tok >> sz == 2 {
+                num j = i + 1;
+                while j < n {
+                    do(rest >> add(argv >> get(j, "")));
+                    do(j >> ch(j + 1));
+                }
+                do(i >> ch(n));
+                next;
+            }
+            string name = tok >> get(2:(tok >> sz - 1));
+            num eq = name >> find("=");
+            if eq >= 0 {
+                string key = name >> get(0:eq - 1);
+                string val = name >> get(eq + 1:(name >> sz - 1));
+                do(opts >> set(key, val));
+            } else {
+                bool has_next = i + 1 < n and not (known_flags >> has(name));
+                if has_next and not ((argv >> get(i + 1, "")) >> starts("--")) {
+                    do(opts >> set(name, argv >> get(i + 1, "")));
+                    do(i >> ch(i + 1));
+                } else {
+                    do(flags >> set(name, true));
+                }
+            }
+        } else {
+            do(rest >> add(tok));
+        }
+        do(i >> ch(i + 1));
+    }
+    return Args(flags, opts, rest);
+}
+
+fn flag(Args a, string name) {
+    return (a >> flags) >> has(name);
+}
+
+fn opt(Args a, string name, string fallback) {
+    return (a >> opts) >> get(name, fallback);
+}
+
+fn has(Args a, string name) {
+    return ((a >> flags) >> has(name)) or ((a >> opts) >> has(name));
+}
+
+fn positional(Args a) {
+    return a >> rest;
+}
