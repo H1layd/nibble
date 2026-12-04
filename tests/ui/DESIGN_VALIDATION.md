@@ -47,3 +47,22 @@ are not occlusion-routed. Keep explicit save/restore balanced across recover.
 
 The immutable index entry is added only after the committed snapshot checks.
 Publishing remains the owner's action; publish Bit 0.1.3+ before ui 0.3.0.
+
+## Visual corrections in 0.3.1
+
+Source 1e746bc6958714947909320cb8cd68da4ccebe3f adds a rounded gradient with the
+same silhouette as rounded/border. The showcase's straight inset gradient strip
+is gone. Positioned checkboxes are square with a check mark; sliders have a
+visible thumb and centered thin track. The example uses a 28-pixel slider target,
+a stable header font and a height-dependent lower-card subtitle.
+
+Exact-SHA offline package tests passed on Mac ARM64/x86-64, Arch x86-64 and live
+Windows. Pixel regressions cover gradient endpoints/corners, checkbox silhouette
+and slider thumb placement. A Windows scene test verifies that the entire region
+below the lower card stays background-colored at 720x540 and that compact mode
+works at 640x480. Previous window interactions, animation, font rendering and
+1,000-cycle GDI resource checks also pass. The actual desktop screenshot was
+visually inspected after these corrections.
+
+Artifacts: parent workspace check-results/ui-visual-fixes-release/.
+Log: /tmp/bit-ui-visual-fixes-release.log. Index versions remain immutable.
