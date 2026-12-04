@@ -1,0 +1,17 @@
+use "../packages/ui/lib.bit" as ui;
+host {
+    ui.Draw d = ui.create("Bit: font families and sizes", 720, 440);
+    while d >> alive {
+        do(d >> begin >> fill(0xFF18202A));
+        if d >> close_requested { do(d >> close); break; }
+        do(d >> font("Segoe UI", 28) >> label("Segoe UI 28: Привет, bit!"));
+        do(d >> font("Arial", 18) >> label("Arial 18: строчные и ПРОПИСНЫЕ"));
+        do(d >> font("Consolas", 22) >> label("Consolas 22: abc ABC 012345"));
+        do(d >> font("Times New Roman", 26) >> label("Times New Roman 26: Привет!"));
+        do(d >> font("pixel", 14) >> label("PIXEL 14"));
+        do(d >> font("Segoe UI", 20));
+        if d >> button("Закрыть / Close") { do(d >> close); break; }
+        do(d >> finish);
+        do(term >> wait(16));
+    }
+}

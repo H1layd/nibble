@@ -1,6 +1,7 @@
 # use ui;
 # host {
 #     ui.Draw d = ui.create("Bit UI", 640, 480);
+#     do(d >> font("Segoe UI", 18));
 #     while d >> alive {
 #         do(d >> begin >> fill(0xFF18202A));
 #         if d >> close_requested { do(d >> close); break; }
@@ -30,6 +31,9 @@ record Draw:
     map(bool) checks;
     map(dec) sliders;
     map(bool) seen;
+    string selected_font;
+    num font_pixels;
+    num letter_height;
 
 fn _bool_map() { map values = (bool); return values; }
 fn _dec_map() { map values = (dec); return values; }
@@ -39,7 +43,7 @@ fn surface(num width, num height) {
         do(term >> fail("ui: dimensions must be in 0..32768"));
     }
     return Draw(none, mem >> take(width * height * 4), width, height, false,
-        0, 0, false, false, false, false, 12, "", _bool_map(), _dec_map(), _bool_map());
+        0, 0, false, false, false, false, 12, "", _bool_map(), _dec_map(), _bool_map(), "pixel", 7, 7);
 }
 fn _live(Draw d) {
     if d >> closed { do(term >> fail("ui: drawing surface is closed")); }
@@ -230,23 +234,48 @@ fn _init_font() {
     do(_font >> set("т", 4433514655));
     do(_font >> set("х", 18834663985));
 }
+# Font selection is shared by aliases of Draw and persists between frames.
+fn font(Draw d, string family, num size) {
+    do(_live(d));
+    if size < 6 or size > 256 { do(term >> fail("ui: font size must be in 6..256 pixels")); }
+    if family == "sans" { do(family >> ch("Segoe UI")); }
+    else if family == "mono" { do(family >> ch("Consolas")); }
+    else if family == "serif" { do(family >> ch("Times New Roman")); }
+    num height = size;
+    if family != "pixel" { do(height >> ch(ui_font_height(family, size))); }
+    do(d >> selected_font(family) >> font_pixels(size) >> letter_height(height));
+    return d;
+}
+fn _row_height(Draw d) {
+    num height = (d >> letter_height) + 12;
+    if height < 26 { do(height >> ch(26)); }
+    return height;
+}
+fn _text_y(Draw d, num y) { return y + (_row_height(d) - (d >> letter_height)) / 2; }
 fn text(Draw d, num x, num y, string value, num color) {
     do(_live(d));
+    if d >> selected_font != "pixel" {
+        mas geometry = (d >> width, d >> height, x, y, color);
+        do(ui_draw_text(d >> pixels, geometry, value, d >> selected_font, d >> font_pixels));
+        return d;
+    }
     if (_font >> sz) == 0 { do(_init_font()); }
-    num start = x;
+    num start = x, size = d >> font_pixels;
+    num glyph_width = (5 * size + 6) / 7, advance = (6 * size + 6) / 7, line_height = (9 * size + 6) / 7;
     for i in 0:(value >> sz) - 1 {
         string ch = value >> get(i);
-        if ch == "\n" { do(x >> ch(start)); do(y >> ch(y + 9)); }
+        if ch == "\n" { do(x >> ch(start)); do(y >> ch(y + line_height)); }
         else {
             num mask = _font >> get(ch, _font >> get("?"));
-            for row in 0:6 {
-                for col in 0:4 {
-                    if (mask >> shift_right(row * 5 + col) >> bit_and(1)) != 0 {
+            for row in 0:size - 1 {
+                for col in 0:glyph_width - 1 {
+                    num source_col = (2 * col + 1) * 5 / (2 * glyph_width), source_row = (2 * row + 1) * 7 / (2 * size);
+                    if (mask >> shift_right(source_row * 5 + source_col) >> bit_and(1)) != 0 {
                         do(_pixel(d, x + col, y + row, color));
                     }
                 }
             }
-            do(x >> ch(x + 6));
+            do(x >> ch(x + advance));
         }
     }
     return d;
@@ -264,14 +293,14 @@ fn _row(Draw d, string id) {
     if d >> seen >> has(id) { do(term >> fail("ui: duplicate widget label in a frame: {id}")); }
     do(d >> seen >> set(id, true));
     num y = d >> cursor;
-    do(d >> cursor(y + 32));
+    do(d >> cursor(y + _row_height(d) + 6));
     return y;
 }
 fn _inside(Draw d, num x, num y, num width, num height) {
     return d >> mouse_x >= x and d >> mouse_y >= y and d >> mouse_x < x + width and d >> mouse_y < y + height;
 }
 fn _clicked(Draw d, string id, num y, num width) {
-    bool hot = _inside(d, 12, y, width, 26);
+    bool hot = _inside(d, 12, y, width, _row_height(d));
     if hot and d >> pressed { do(d >> active(id)); }
     bool hit = hot and d >> released and (d >> active) == id;
     if d >> released and (d >> active) == id { do(d >> active("")); }
@@ -279,18 +308,20 @@ fn _clicked(Draw d, string id, num y, num width) {
 }
 fn label(Draw d, string value) {
     do(_live(d));
-    do(text(d, 12, (d >> cursor) + 9, value, 0xFFE6EDF3));
-    do(d >> cursor((d >> cursor) + 24));
+    do(text(d, 12, _text_y(d, d >> cursor), value, 0xFFE6EDF3));
+    num advance = (d >> letter_height) + 12;
+    if advance < 24 { do(advance >> ch(24)); }
+    do(d >> cursor((d >> cursor) + advance));
     return d;
 }
 fn button(Draw d, string name) {
     num y = _row(d, name), width = (d >> width) - 24;
     bool hit = _clicked(d, name, y, width);
     num color = 0xFF303C4B;
-    if _inside(d, 12, y, width, 26) { do(color >> ch(0xFF40536A)); }
+    if _inside(d, 12, y, width, _row_height(d)) { do(color >> ch(0xFF40536A)); }
     if (d >> active) == name and d >> left { do(color >> ch(0xFF4A78B0)); }
-    do(rect(d, 12, y, width, 26, color));
-    do(text(d, 20, y + 9, name, 0xFFE6EDF3));
+    do(rect(d, 12, y, width, _row_height(d), color));
+    do(text(d, 20, _text_y(d, y), name, 0xFFE6EDF3));
     return hit;
 }
 fn checkbox(Draw d, string name, bool initial) {
@@ -298,9 +329,10 @@ fn checkbox(Draw d, string name, bool initial) {
     bool value = d >> checks >> get(name, initial);
     if _clicked(d, name, y, width) { do(value >> ch(not value)); }
     do(d >> checks >> set(name, value));
-    do(rect(d, 12, y + 4, 18, 18, 0xFF40536A));
-    if value { do(line(d, 15, y + 12, 20, y + 17, 0xFF80D6AF)); do(line(d, 20, y + 17, 27, y + 7, 0xFF80D6AF)); }
-    do(text(d, 38, y + 9, name, 0xFFE6EDF3));
+    num box_y = y + (_row_height(d) - 18) / 2;
+    do(rect(d, 12, box_y, 18, 18, 0xFF40536A));
+    if value { do(line(d, 15, box_y + 8, 20, box_y + 13, 0xFF80D6AF)); do(line(d, 20, box_y + 13, 27, box_y + 3, 0xFF80D6AF)); }
+    do(text(d, 38, _text_y(d, y), name, 0xFFE6EDF3));
     return value;
 }
 fn slider(Draw d, string name, dec initial, dec minimum, dec maximum) {
@@ -310,7 +342,7 @@ fn slider(Draw d, string name, dec initial, dec minimum, dec maximum) {
     dec value = d >> sliders >> get(name, initial);
     if value < minimum { do(value >> ch(minimum)); }
     if value > maximum { do(value >> ch(maximum)); }
-    if d >> pressed and _inside(d, 12, y, width, 26) { do(d >> active(name)); }
+    if d >> pressed and _inside(d, 12, y, width, _row_height(d)) { do(d >> active(name)); }
     if (d >> active) == name and (d >> left or d >> released) {
         dec fraction = (d >> mouse_x) - 12;
         do(fraction >> ch(fraction / width));
@@ -321,9 +353,9 @@ fn slider(Draw d, string name, dec initial, dec minimum, dec maximum) {
     if d >> released and (d >> active) == name { do(d >> active("")); }
     do(d >> sliders >> set(name, value));
     num filled = (((value - minimum) / (maximum - minimum)) * width) >> fixed(0) >> num;
-    do(rect(d, 12, y, width, 26, 0xFF303C4B));
-    do(rect(d, 12, y, filled, 26, 0xFF315D80));
-    do(text(d, 20, y + 9, name, 0xFFE6EDF3));
+    do(rect(d, 12, y, width, _row_height(d), 0xFF303C4B));
+    do(rect(d, 12, y, filled, _row_height(d), 0xFF315D80));
+    do(text(d, 20, _text_y(d, y), name, 0xFFE6EDF3));
     return value;
 }
 # State persists by label. Use a distinct label for each widget in a frame.

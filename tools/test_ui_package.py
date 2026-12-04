@@ -19,15 +19,24 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler',type=Path,required=True)
     parser.add_argument('--windows-host')
+    parser.add_argument('--revision', help='install the exact committed package sources')
     parser.add_argument('--surface-only', action='store_true', help='skip the Windows cross-build (e.g. on Linux without MinGW)')
     parser.add_argument('--artifacts',type=Path,default=Path(tempfile.gettempdir())/'bit-ui-artifacts')
     args=parser.parse_args();compiler=args.compiler.resolve()
     with tempfile.TemporaryDirectory(prefix='bit ui offline ') as name:
         work=Path(name);index=work/'index';index.mkdir();project=work/'project';project.mkdir()
+        origin=ROOT;revision=args.revision or '1'*40
+        if args.revision:
+            if len(revision)!=40 or any(c not in '0123456789abcdef' for c in revision):parser.error('revision must be a full lowercase commit SHA')
+            origin=work/'source snapshot'
+            names=run(['git','ls-tree','-r','--name-only',revision,'--','packages/ui','packages/test'],cwd=ROOT).splitlines()
+            for path in names:
+                target=origin/path;target.parent.mkdir(parents=True,exist_ok=True)
+                target.write_bytes(subprocess.check_output(['git','show',revision+':'+path],cwd=ROOT))
         (index/'names').write_text('test\nui\n')
         for package in ['test','ui']:
-            version=next(line.split()[1] for line in (ROOT/'packages'/package/'bit.pkg').read_text().splitlines() if line.startswith('version '))
-            (index/package).write_text(version+' '+json.dumps(str(ROOT))+' '+'1'*40+' packages/'+package+'\n')
+            version=next(line.split()[1] for line in (origin/'packages'/package/'bit.pkg').read_text().splitlines() if line.startswith('version '))
+            (index/package).write_text(version+' '+json.dumps(str(origin))+' '+revision+' packages/'+package+'\n')
         env=dict(os.environ,BIT_HOME=str(work/'cache'),BIT_NIBBLE_INDEX=str(index),BIT_PLAIN='1')
         for package in ['test','ui']:run([compiler,'add',package],cwd=project,env=env)
         locked=(project/'bit.lock').read_bytes()
@@ -40,9 +49,18 @@ def main():
             output=run([binary],cwd=project,env=env)
             assert 'прошло 4, упало 0' in output,output
             print('offline ui/test: raster, state and errors passed '+str(target),flush=True)
+        font_source=project/'font_surface.bit'
+        font_source.write_text((ROOT/'tests/ui_font_surface.bit').read_text().replace('use "../packages/ui/lib.bit" as ui;','use ui;').replace('use "../packages/test/lib.bit" as test;','use test;'),encoding='utf-8')
+        for target in flags:
+            binary=work/('font-surface.exe' if os.name=='nt' else 'font-surface')
+            binary.unlink(missing_ok=True)
+            run([compiler,'build',font_source,*target,'-o',binary],cwd=project,env=env)
+            output=run([binary],cwd=project,env=env)
+            assert 'прошло 1, упало 0' in output,output
+            print('offline ui font scale/layout passed '+str(target),flush=True)
         for file in ['lib.bit','README.md','README.ru.md','bit.pkg']:
             paths=list((work/'cache/nibble/ui').rglob(file));assert len(paths)==1,file
-            assert paths[0].read_bytes()==(ROOT/'packages/ui'/file).read_bytes(),file
+            assert paths[0].read_bytes()==(origin/'packages/ui'/file).read_bytes(),file
         assert (project/'bit.lock').read_bytes()==locked
         if args.surface_only:
             assert not args.windows_host, '--surface-only cannot be combined with --windows-host'
@@ -51,12 +69,25 @@ def main():
         binary=work/'probe.exe'
         run([compiler,'build',source,'--os','windows','-o',binary],cwd=project,env=env)
         print('offline ui: native widget window built for Windows',flush=True)
+        font_windows_source=project/'fonts_windows.bit'
+        font_windows_source.write_text((ROOT/'tests/ui_fonts_windows.bit').read_text().replace('use "../packages/ui/lib.bit" as ui;','use ui;').replace('use "../packages/test/lib.bit" as test;','use test;'),encoding='utf-8')
+        font_binary=work/'fonts.exe'
+        run([compiler,'build',font_windows_source,'--os','windows','-o',font_binary],cwd=project,env=env)
+        args.artifacts.mkdir(parents=True,exist_ok=True)
+        import shutil
+        shutil.copy2(font_binary,args.artifacts/'fonts.exe')
+        shutil.copy2(ROOT/'tests/ui/font_resources.py',args.artifacts/'font_resources.py')
+        print('offline ui: native font suites/resource fixture built (Windows execution required)',flush=True)
+        demo_source=project/'fonts_demo.bit'
+        demo_source.write_text((ROOT/'tests/ui_fonts_demo.bit').read_text().replace('use "../packages/ui/lib.bit" as ui;','use ui;'),encoding='utf-8')
+        run([compiler,'build',demo_source,'--os','windows','-o',args.artifacts/'fonts-demo.exe'],cwd=project,env=env)
         if not args.windows_host:return
         opts=['-o','BatchMode=yes','-o','ConnectTimeout=10'];host=args.windows_host
         remote='bit-ui-'+uuid.uuid4().hex[:12];task='BitUI-'+remote[7:]
         run(['ssh',*opts,host,'mkdir '+remote])
         try:
-            run(['scp','-q',*opts,binary,ROOT/'tests/ui/interactive.py',ROOT/'tests/ui/start.ps1',host+':'+remote+'/'])
+            run(['scp','-q',*opts,font_binary,ROOT/'tests/ui/font_resources.py',binary,ROOT/'tests/ui/interactive.py',ROOT/'tests/ui/start.ps1',host+':'+remote+'/'])
+            run(['ssh',*opts,host,f'cd {remote} && python font_resources.py fonts.exe'])
             run(['ssh',*opts,host,f'powershell -NoProfile -ExecutionPolicy Bypass -File {remote}\\start.ps1 -TaskName {task}'])
             until=time.monotonic()+120
             while time.monotonic()<until:

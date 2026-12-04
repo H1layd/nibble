@@ -1,0 +1,26 @@
+use "../packages/ui/lib.bit" as ui;
+use "../packages/test/lib.bit" as test;
+fn fonts() {
+    ui.Draw d = ui.surface(180, 160);
+    ui.Draw alias = d;
+    do(d >> font("pixel", 14) >> fill(0) >> text(0, 0, "A", 0xFFFFFFFF));
+    do(test.eq(alias >> font_pixels, 14));
+    do(test.eq(d >> pixels >> read(8, "u32", "little"), 0xFFFFFFFF));
+    do(test.eq(d >> pixels >> read(12, "u32", "little"), 0xFFFFFFFF));
+    do(test.eq(d >> pixels >> read((180 + 2) * 4, "u32", "little"), 0xFFFFFFFF));
+    do(d >> font("pixel", 28) >> frame_input(20, 45, true, true, false));
+    do(test.is_false(d >> button("scaled")));
+    do(d >> frame_input(20, 45, false, false, true));
+    do(test.is_true(d >> button("scaled")));
+    do(d >> frame_input(0, 0, false, false, false) >> label("large"));
+    do(test.eq(d >> cursor, 52));
+    do(test.fails(() -> ui.font(d, "pixel", 5)));
+    do(test.eq(d >> font_pixels, 28));
+    do(test.fails(() -> ui.font(d, "pixel", 257)));
+    do(d >> font("pixel", 7) >> fill(0) >> text(0, 0, "A", 0xFFFFFFFF));
+    do(test.eq(d >> pixels >> read(4, "u32", "little"), 0xFFFFFFFF));
+    do(d >> release);
+    do(test.fails(() -> ui.font(d, "pixel", 14)));
+    return true;
+}
+host { do(test.add("font scale, aliases, layout and validation", fonts)); do(test.run()); }

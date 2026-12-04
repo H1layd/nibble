@@ -1,0 +1,94 @@
+use "../packages/ui/lib.bit" as ui;
+use "../packages/test/lib.bit" as test;
+fn hash(ui.Draw d) {
+    num value = 0;
+    for i in 0:(d >> width) * (d >> height) - 1 {
+        num pixel = d >> pixels >> read(i * 4, "u32", "little");
+        do(value >> ch((value * 31 + pixel) % 2147483647));
+    }
+    return value;
+}
+fn coverage(ui.Draw d) {
+    num count = 0;
+    for i in 0:(d >> width) * (d >> height) - 1 {
+        if (d >> pixels >> read(i * 4, "u32", "little")) >> bit_and(0xFFFFFF) != 0 { do(count >> ch(count + 1)); }
+    }
+    return count;
+}
+fn families() {
+    ui.Draw d = ui.surface(240, 100);
+    do(d >> font("Arial", 20) >> fill(0) >> text(2, 2, "a", 0xFFFFFFFF));
+    num lower = hash(d);
+    do(d >> fill(0) >> text(2, 2, "A", 0xFFFFFFFF));
+    do(test.ne(hash(d), lower));
+    do(d >> fill(0) >> text(2, 2, "Привет", 0xFFFFFFFF));
+    do(test.is_true(coverage(d) > 20));
+    do(d >> fill(0) >> text(2, 2, "ill WWW", 0xFFFFFFFF));
+    num sans = hash(d), small = d >> letter_height;
+    do(d >> font("Consolas", 20) >> fill(0) >> text(2, 2, "ill WWW", 0xFFFFFFFF));
+    do(test.ne(hash(d), sans));
+    do(d >> font("Arial", 32)); do(test.is_true(d >> letter_height > small));
+    do(d >> frame_input(20, 12 + (d >> letter_height) + 8, true, true, false));
+    do(test.is_false(d >> button("large")));
+    do(d >> frame_input(20, 12 + (d >> letter_height) + 8, false, false, true));
+    do(test.is_true(d >> button("large")));
+    do(d >> release);
+    return true;
+}
+fn validation() {
+    ui.Draw d = ui.surface(240, 100);
+    do(d >> font("Arial", 18));
+    do(test.fails(() -> ui.font(d, "bit-missing-font-92741", 18)));
+    do(test.eq(d >> selected_font, "Arial"));
+    do(test.fails(() -> ui.font(d, "Arial", 5)));
+    do(test.fails(() -> ui.font(d, "Arial", 257)));
+    do(d >> fill(0) >> text(-5, -5, "clipped", 0xFF80A0FF));
+    do(test.is_true(coverage(d) > 0));
+    do(d >> text(10000, 10000, "invisible", 0xFFFFFFFF));
+    do(d >> text(0, 0, "A&B\nПривет\tbit", 0xFFFFFFFF));
+    do(d >> text(0, 0, "", 0xFFFFFFFF));
+    do(d >> release);
+    return true;
+}
+fn save_demo(ui.Draw d, file target) {
+    num size = (d >> width) * (d >> height) * 4;
+    bytes bmp = mem >> take(54 + size);
+    do(bmp >> write(0, 0x4D42, "u16", "little"));
+    do(bmp >> write(2, 54 + size, "u32", "little"));
+    do(bmp >> write(10, 54, "u32", "little"));
+    do(bmp >> write(14, 40, "u32", "little"));
+    do(bmp >> write(18, d >> width, "u32", "little"));
+    do(bmp >> write(22, 4294967296 - (d >> height), "u32", "little"));
+    do(bmp >> write(26, 1, "u16", "little")); do(bmp >> write(28, 32, "u16", "little"));
+    do(bmp >> write(34, size, "u32", "little"));
+    for i in 0:size / 4 - 1 { do(bmp >> write(54 + i * 4, d >> pixels >> read(i * 4, "u32", "little"), "u32", "little")); }
+    do(target >> save(bmp)); do(bmp >> free);
+}
+host {
+    do(test.add("native families, lowercase, Cyrillic and layout", families));
+    do(test.add("native font validation and clipping", validation));
+    do(test.run());
+    ui.Draw d = ui.surface(720, 280);
+    do(d >> fill(0xFF18202A));
+    do(d >> font("Segoe UI", 18) >> text(20, 20, "Segoe UI 18: Привет, bit! abc ABC", 0xFFFFFFFF));
+    do(d >> font("Arial", 28) >> text(20, 65, "Arial 28: Привет, bit! abc ABC", 0xFF80D6AF));
+    do(d >> font("Consolas", 22) >> text(20, 120, "Consolas 22: Привет, bit! 012345", 0xFF80BFFF));
+    do(d >> font("Times New Roman", 26) >> text(20, 170, "Times New Roman 26: Привет, bit!", 0xFFFFC080));
+    file demo = "ui-fonts.bmp";
+    do(save_demo(d, demo));
+    # Controller samples GetGuiResources after warmup and after 1000 cycles.
+    if term >> args >> has("--resources") {
+        do(d >> font("Arial", 18) >> text(0, 0, "warmup", 0xFFFFFFFF));
+        do(d >> font("Consolas", 24) >> text(0, 0, "warmup", 0xFFFFFFFF));
+        print("FONT_READY");
+        string continue_signal >> input;
+        for i in 1:1000 {
+            do(d >> font("Arial", 18) >> text(-3, -3, "Abg Привет", 0xFFFFFFFF));
+            do(d >> font("Consolas", 24) >> text(10, 10, "abc ABC &", 0xFF80A0FF));
+            recover { do(d >> font("bit-missing-font-92741", 18)); } else { }
+        }
+        print("FONT_DONE");
+        string finish >> input;
+    }
+    do(d >> release);
+}
