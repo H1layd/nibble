@@ -94,11 +94,11 @@ def main():
         design_binary=args.artifacts/'design-tests.exe'
         run([compiler,'build',design_source,'--os','windows','-o',design_binary],cwd=project,env=env)
         design_native=project/'design_native.bit'
-        design_native.write_text((ROOT/'tests/ui_design_windows.bit').read_text().replace('use "../packages/ui/lib.bit" as ui;','use ui;').replace('use "../packages/test/lib.bit" as test;','use test;'),encoding='utf-8')
-        run([compiler,'build',design_native,'--os','windows','-o',args.artifacts/'design-native.exe'],cwd=project,env=env)
+        design_native.write_text((ROOT/'tests/ui_design_windows.bit').read_text().replace('use "../packages/ui/lib.bit" as ui;','use ui;').replace('use "../packages/test/lib.bit" as test;','use test;').replace('use "../packages/ui/examples/scene.bit" as scene;', 'use "scene.bit" as scene;'),encoding='utf-8')
         installed=next((work/'cache/nibble/ui').rglob('lib.bit')).parent
         for name in ['design.bit','scene.bit']:
             (project/name).write_text((installed/'examples'/name).read_text().replace('use "../lib.bit" as ui;','use ui;'),encoding='utf-8')
+        run([compiler,'build',design_native,'--os','windows','-o',args.artifacts/'design-native.exe'],cwd=project,env=env)
         run([compiler,'build',project/'design.bit','--os','windows','-o',args.artifacts/'design-demo.exe'],cwd=project,env=env)
         if not args.windows_host:return
         opts=['-o','BatchMode=yes','-o','ConnectTimeout=10'];host=args.windows_host

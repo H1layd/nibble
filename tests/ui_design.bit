@@ -46,6 +46,14 @@ fn shapes() {
     do(test.eq(d >> paint_alpha, 255));
     do(d >> shadow(0, 0, 0, 0, 0, 0, 0));
     do(test.eq(ui.mix_color(0xFF000000, 0xFFFFFFFF, 0.5), 0xFF808080));
+    do(d >> fill(0xFF010203) >> rounded_gradient(0, 0, 20, 20, 8, 0xFF000000, 0xFFFFFFFF, false));
+    do(test.eq(pixel(d, 0, 0), 0xFF010203));
+    do(test.eq(pixel(d, 0, 10), 0xFF000000));
+    do(test.eq(pixel(d, 19, 10), 0xFFFFFFFF));
+    do(test.eq(pixel(d, 10, 0), 0xFF868686));
+    do(d >> rounded_gradient(30, 0, 20, 20, 8, 0xFF000000, 0xFFFFFFFF, true));
+    do(test.eq(pixel(d, 40, 0), 0xFF000000));
+    do(test.eq(pixel(d, 40, 19), 0xFFFFFFFF));
     do(d >> release); return true;
 }
 fn widgets() {
@@ -70,6 +78,11 @@ fn widgets() {
     do(test.eq(d >> slider_at("gain", 0.0, 0.0, 1.0, 0, 0, 40, 20), 1.0));
     do(d >> frame_input(0, 0, false, false, false));
     do(test.is_true(d >> checkbox_at("tiny", "", true, 0, 0, 2, 2)));
+    do(d >> frame_input(0, 0, false, false, false) >> fill(0xFF000000));
+    do(d >> slider_at("thumb", 0.5, 0.0, 1.0, 10, 10, 80, 28));
+    do(test.eq(pixel(d, 50, 24), d >> appearance >> ink));
+    do(d >> checkbox_at("square", "", false, 10, 50, 20, 20));
+    do(test.eq(pixel(d, 11, 51), d >> appearance >> background));
     do(d >> release); return true;
 }
 fn animations() {

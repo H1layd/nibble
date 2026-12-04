@@ -1,5 +1,5 @@
 name ui
-version 0.3.0
+version 0.3.1
 entry lib.bit
 files lib.bit README.md README.ru.md examples/design.bit examples/scene.bit
 license Apache-2.0

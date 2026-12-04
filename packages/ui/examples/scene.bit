@@ -2,7 +2,7 @@ use "../lib.bit" as ui;
 # A complete scene assembled from the public drawing/context/widget APIs.
 fn render(ui.Draw d, num elapsed) {
     num width = d >> width, height = d >> height;
-    do(d >> fill(0xFF101416));
+    do(d >> font("Segoe UI", 13) >> fill(0xFF101416));
     if width < 720 or height < 540 {
         do(d >> text(24, 24, "Resize to at least 720 x 540", 0xFFE7EEEA)); return;
     }
@@ -23,7 +23,7 @@ fn render(ui.Draw d, num elapsed) {
     do(d >> style(skin));
     bool calm = d >> checkbox_at("motion-setting", "Reduced motion", false, 24, 220, left >> width, 32);
     do(d >> reduced_motion(calm));
-    dec intensity = d >> slider_at("intensity", 0.72, 0.0, 1.0, 24, 310, left >> width, 10);
+    dec intensity = d >> slider_at("intensity", 0.72, 0.0, 1.0, 24, 300, left >> width, 28);
     do(d >> text(24, 280, "ACCENT INTENSITY", 0xFF8F9F97));
     do(d >> text(24, 340, "Drag to change the palette", 0xFF8F9F97));
     if d >> button_at("restart", "Replay entrance", 24, 403, left >> width, 44) {
@@ -38,10 +38,8 @@ fn render(ui.Draw d, num elapsed) {
     num accent = ui.mix_color(0xFF6D96B4, 0xFFB7EDCC, intensity);
     do(d >> save >> translate(0, slide) >> opacity(alpha));
     do(d >> shadow(panel_x, 88, panel_w, 214, 18, 12, 0xFF000000));
-    do(d >> rounded(panel_x, 88, panel_w, 214, 18, 0xFF1C2822));
-    do(d >> save >> clip(panel_x + 18, 88, panel_w - 36, 214));
-    do(d >> gradient(panel_x + 18, 88, panel_w - 36, 214, 0xFF22392C, 0xFF18221E, false));
-    do(d >> restore >> border(panel_x, 88, panel_w, 214, 18, 1, 0xFF3A5443));
+    do(d >> rounded_gradient(panel_x, 88, panel_w, 214, 18, 0xFF22392C, 0xFF18221E, false));
+    do(d >> border(panel_x, 88, panel_w, 214, 18, 1, 0xFF3A5443));
     do(d >> font("Segoe UI", 14) >> text(panel_x + 24, 109, "LIVE PREVIEW / 01", accent));
     do(d >> font("Segoe UI", 32) >> text(panel_x + 24, 140, "Space to create.", 0xFFF0F5F1));
     do(d >> font("Segoe UI", 15) >> text(panel_x + 24, 190, "Layer, clip, animate and compose.", 0xFFADBEB3));
@@ -66,6 +64,8 @@ fn render(ui.Draw d, num elapsed) {
     do(d >> text((b >> x) + 18, 407, "INTERRUPTIBLE TWEENS", 0xFFAC9580));
     do(d >> rounded(panel_x, 458, panel_w, height - 482, 14, 0xFF181F1C));
     do(d >> font("Segoe UI", 16) >> text(panel_x + 20, 478, "Small details. Big difference.", 0xFFD8E5DC));
-    do(d >> font("Segoe UI", 13) >> text(panel_x + 20, 513, "Rounded edges / gradients / soft shadows", 0xFF8F9F97));
+    if height >= 560 {
+        do(d >> font("Segoe UI", 13) >> text(panel_x + 20, 513, "Rounded edges / gradients / soft shadows", 0xFF8F9F97));
+    }
     do(d >> restore);
 }

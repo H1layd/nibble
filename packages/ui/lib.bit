@@ -692,8 +692,14 @@ fn checkbox_at(Draw d, string id, string caption, bool initial, num x, num y, nu
     num side = height;
     if side > 20 { do(side >> ch(20)); }
     if side > width { do(side >> ch(width)); }
-    do(rounded(d, x, y + (height - side) / 2, side, side, s >> radius, s >> background));
-    if value and side > 8 { do(rounded(d, x + 4, y + (height - side) / 2 + 4, side - 8, side - 8, 2, s >> accent)); }
+    num radius = s >> radius;
+    if radius > side / 4 { do(radius >> ch(side / 4)); }
+    num top = y + (height - side) / 2;
+    do(rounded(d, x, top, side, side, radius, s >> background));
+    if value and side >= 10 {
+        do(line(d, x + side / 5, top + side / 2, x + side * 2 / 5, top + side * 3 / 4, s >> accent));
+        do(line(d, x + side * 2 / 5, top + side * 3 / 4, x + side * 4 / 5, top + side / 4, s >> accent));
+    }
     do(save(d) >> clip(x, y, width, height) >> text(x + side + 8, y + (height - (d >> letter_height)) / 2, caption, s >> ink) >> restore);
     return value;
 }
@@ -717,8 +723,17 @@ fn slider_at(Draw d, string id, dec initial, dec minimum, dec maximum, num x, nu
     do(d >> sliders >> set(id, value));
     Style s = d >> appearance;
     num filled = ((value - minimum) / (maximum - minimum) * width) >> fixed(0) >> num;
-    do(rounded(d, x, y, width, height, s >> radius, s >> background));
-    do(save(d) >> clip(x, y, filled, height) >> rounded(x, y, width, height, s >> radius, s >> accent) >> restore);
+    num track = height, thumb = height;
+    if track > 6 { do(track >> ch(6)); }
+    if thumb > 18 { do(thumb >> ch(18)); }
+    if thumb > width { do(thumb >> ch(width)); }
+    num top = y + (height - track) / 2;
+    do(rounded(d, x, top, width, track, track / 2, s >> background));
+    do(rounded(d, x, top, filled, track, track / 2, s >> accent));
+    num center = filled;
+    if center < thumb / 2 { do(center >> ch(thumb / 2)); }
+    if center > width - (thumb + 1) / 2 { do(center >> ch(width - (thumb + 1) / 2)); }
+    do(rounded(d, x + center - thumb / 2, y + (height - thumb) / 2, thumb, thumb, thumb / 2, s >> ink));
     return value;
 }
 fn frame_time(Draw d, num milliseconds) {
@@ -794,4 +809,25 @@ fn row(Box area, num index, num count, num gap) {
     if available < 0 { do(term >> fail("ui: gaps do not fit box")); }
     num start = available * index / count, end = available * (index + 1) / count;
     return box(area >> x, (area >> y) + start + index * gap, area >> width, end - start);
+}
+
+# A gradient with the same rounded silhouette as rounded/border: no inset strips.
+fn rounded_gradient(Draw d, num x, num y, num width, num height, num radius, num first, num last, bool vertical) {
+    do(_live(d)); do(_geometry(x, y, width, height));
+    do(radius >> ch(_radius(width, height, radius)));
+    num length = width;
+    if vertical { do(length >> ch(height)); }
+    for i in 0:length - 1 {
+        num alpha = 0;
+        if length > 1 { do(alpha >> ch(i * 255 / (length - 1))); }
+        num color = _blend(last, first, alpha);
+        if vertical {
+            num inset = _inset(height, radius, i);
+            do(rect(d, x + inset, y + i, width - 2 * inset, 1, color));
+        } else {
+            num inset = _inset(width, radius, i);
+            do(rect(d, x + i, y + inset, 1, height - 2 * inset, color));
+        }
+    }
+    return d;
 }

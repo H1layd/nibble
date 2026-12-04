@@ -1,5 +1,6 @@
 use "../packages/ui/lib.bit" as ui;
 use "../packages/test/lib.bit" as test;
+use "../packages/ui/examples/scene.bit" as scene;
 fn native_context() {
     ui.Draw d = ui.surface(120, 80);
     do(d >> font("Arial", 24) >> fill(0xFF000000));
@@ -26,4 +27,20 @@ fn native_context() {
     do(d >> restore >> text(70, 40, "OK", 0xFFFFFFFF));
     do(d >> release); return true;
 }
-host { do(test.add("native text respects nested clip, translation, opacity and errors", native_context)); do(test.run()); }
+fn scene_sizes() {
+    ui.Draw d = ui.surface(720, 540);
+    do(d >> reduced_motion(true) >> frame_time(1000));
+    do(scene.render(d, 1000));
+    # The lower card ends at y=516: its optional caption must not leak below it.
+    for y in 517:537 {
+        for x in 270:690 {
+            do(test.eq(d >> pixels >> read((y * 720 + x) * 4, "u32", "little"), 0xFF101416));
+        }
+    }
+    do(d >> release);
+    ui.Draw compact = ui.surface(640, 480);
+    do(scene.render(compact, 0));
+    do(test.eq(compact >> font_pixels, 13));
+    do(compact >> release); return true;
+}
+host { do(test.add("showcase minimum height and compact fallback", scene_sizes)); do(test.add("native text respects nested clip, translation, opacity and errors", native_context)); do(test.run()); }

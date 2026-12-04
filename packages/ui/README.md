@@ -1,4 +1,4 @@
-# ui 0.3.0
+# ui 0.3.1
 
 An immediate-mode software UI written in bit. Windows 10+ uses native `window`
 primitives and GDI; drawing and widget logic can also be tested without a window
@@ -153,6 +153,7 @@ by this version.
 | `rounded(x,y,w,h,r,color)` | Filled rounded rectangle; radius clamps to half the smaller dimension |
 | `border(x,y,w,h,r,thickness,color)` | Hollow rounded outline; does not erase its interior |
 | `gradient(x,y,w,h,first,last,vertical)` | Linear gradient, endpoints included; false means horizontal |
+| `rounded_gradient(x,y,w,h,r,first,last,vertical)` | Gradient with the same rounded silhouette as rounded/border |
 | `shadow(x,y,w,h,r,spread,color)` | Layered soft shadow, spread 0..32; draw it before its panel |
 | `save` / `restore` | Push/pop origin, clip, opacity and font; at most 128 nested contexts |
 | `translate(x,y)` | Add an offset to subsequent drawing and widget hit tests |
@@ -246,3 +247,17 @@ The scene demonstrates responsive cards, installed fonts, shadows, gradients,
 entrance animation, a retargeting meter, replay, an accent slider and a reduced
 motion switch. No browser, external UI framework or external drawing program is
 used. Rendering speed depends on canvas size, font masks and shadow layers.
+
+## Visual fixes in 0.3.1
+
+Use `rounded_gradient` to fill a rounded panel directly. An inset rectangular
+gradient can leave a straight strip inside its rounded background; clipping a
+rectangle is not a rounded mask. The showcase now uses the matching silhouette.
+
+Positioned checkboxes have a square silhouette with a check mark; their corner
+radius is capped at one quarter of their side so they cannot look like radio
+buttons. Positioned sliders draw a thin track and a visible thumb within their
+provided rectangle; use a height of at least 28 for a practical mouse target.
+The showcase keeps its header font stable between frames and hides the lower
+card subtitle when the client height is below 560, rather than drawing it
+outside its card. Compact mode remains available below 720x540.
