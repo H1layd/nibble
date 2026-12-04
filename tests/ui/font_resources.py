@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run the font surface fixture on Windows and check per-process GDI resources."""
-import argparse,ctypes,json,os,queue,subprocess,threading,time
+import argparse,ctypes,json,os,queue,subprocess,threading,time,traceback
 from pathlib import Path
 
 def main():
@@ -32,6 +32,9 @@ def main():
   process.stdin.write('\n');process.stdin.flush();assert process.wait(timeout=30)==0
   result={'cycles':1000,'gdi_before':before,'gdi_after':after,'log':log}
   a.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8');print(json.dumps(result,ensure_ascii=False))
+ except Exception:
+  a.output.with_name('font-resources-error.json').write_text(json.dumps({'log':log,'error':traceback.format_exc()},ensure_ascii=False,indent=2),encoding='utf-8')
+  raise
  finally:
   if process.poll() is None:process.kill();process.wait()
   process.stdin.close();process.stdout.close()

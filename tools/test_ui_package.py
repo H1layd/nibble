@@ -12,7 +12,8 @@ import uuid
 ROOT=Path(__file__).resolve().parent.parent
 
 def run(cmd, **kw):
-    result=subprocess.run([str(x) for x in cmd],check=True,capture_output=True,encoding='utf-8',timeout=60,**kw)
+    result=subprocess.run([str(x) for x in cmd],capture_output=True,encoding='utf-8',timeout=60,**kw)
+    if result.returncode:raise RuntimeError(str(cmd)+"\n"+result.stdout+result.stderr)
     return result.stdout
 
 def main():
@@ -86,8 +87,8 @@ def main():
         remote='bit-ui-'+uuid.uuid4().hex[:12];task='BitUI-'+remote[7:]
         run(['ssh',*opts,host,'mkdir '+remote])
         try:
-            run(['scp','-q',*opts,font_binary,ROOT/'tests/ui/font_resources.py',binary,ROOT/'tests/ui/interactive.py',ROOT/'tests/ui/start.ps1',host+':'+remote+'/'])
-            run(['ssh',*opts,host,f'cd {remote} && python font_resources.py fonts.exe'])
+            run(['scp','-q',*opts,font_binary,ROOT/'tests/ui/font_resources.py',args.artifacts/'fonts-demo.exe',ROOT/'tests/ui/font_demo.py',binary,ROOT/'tests/ui/interactive.py',ROOT/'tests/ui/start.ps1',host+':'+remote+'/'])
+            run(['ssh',*opts,host,f'cd {remote} && python -X utf8 font_resources.py fonts.exe'])
             run(['ssh',*opts,host,f'powershell -NoProfile -ExecutionPolicy Bypass -File {remote}\\start.ps1 -TaskName {task}'])
             until=time.monotonic()+120
             while time.monotonic()<until:
@@ -99,7 +100,20 @@ def main():
             run(['scp','-q',*opts,host+':'+remote+'/*.*',args.artifacts])
             if status!='OK':raise AssertionError((args.artifacts/'probe-error.txt').read_text())
             print((args.artifacts/'probe-result.json').read_text(),flush=True)
+            run(['ssh',*opts,host,f'powershell -NoProfile -ExecutionPolicy Bypass -File {remote}\\start.ps1 -TaskName {task} -ScriptName font_demo.py'])
+            until=time.monotonic()+120
+            while time.monotonic()<until:
+                status=run(['ssh',*opts,host,f"python -c \"from pathlib import Path; p=Path.home()/'{remote}'; print('OK' if (p/'font-demo-result.json').exists() else 'FAIL' if (p/'font-demo-error.txt').exists() else 'WAIT')\""]).strip()
+                if status!='WAIT':break
+                time.sleep(1)
+            else:raise TimeoutError('font demo desktop test')
+            run(['scp','-q',*opts,host+':'+remote+'/*.*',args.artifacts])
+            if status!='OK':raise AssertionError((args.artifacts/'font-demo-error.txt').read_text())
+            print('native font demo window opened, captured and closed',flush=True)
+
         finally:
+            args.artifacts.mkdir(parents=True,exist_ok=True)
+            subprocess.run(['scp','-q',*opts,host+':'+remote+'/*.*',str(args.artifacts)],capture_output=True,timeout=30)
             run(['ssh',*opts,host,f'powershell -NoProfile -Command "Stop-ScheduledTask -TaskName {task} -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName {task} -Confirm:$false -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force {remote}"'])
 
 if __name__=='__main__':main()

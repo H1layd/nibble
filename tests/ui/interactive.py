@@ -10,6 +10,9 @@ u.GetDC.argtypes=[w.HWND];u.GetDC.restype=w.HDC
 u.ReleaseDC.argtypes=[w.HWND,w.HDC]
 u.PrintWindow.argtypes=[w.HWND,w.HDC,w.UINT];u.PrintWindow.restype=w.BOOL
 u.PostMessageW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM]
+u.ClientToScreen.argtypes=[w.HWND,c.POINTER(w.POINT)];u.ClientToScreen.restype=w.BOOL
+u.SetCursorPos.argtypes=[c.c_int,c.c_int];u.SetCursorPos.restype=w.BOOL
+u.GetCursorPos.argtypes=[c.POINTER(w.POINT)];u.GetCursorPos.restype=w.BOOL
 g.CreateCompatibleDC.argtypes=[w.HDC];g.CreateCompatibleDC.restype=w.HDC
 g.CreateCompatibleBitmap.argtypes=[w.HDC,c.c_int,c.c_int];g.CreateCompatibleBitmap.restype=w.HBITMAP
 g.SelectObject.argtypes=[w.HDC,w.HGDIOBJ];g.SelectObject.restype=w.HGDIOBJ
@@ -66,21 +69,29 @@ try:
     return True
    u.EnumWindows(enum,0);assert found
    h=found[0];image=capture(h)
+   saved_cursor=w.POINT();assert u.GetCursorPos(c.byref(saved_cursor))
+   def move(x,y):
+    point=w.POINT(x,y);assert u.ClientToScreen(h,c.byref(point))
+    assert u.SetCursorPos(point.x,point.y)
+    u.PostMessageW(h,0x200,1,(y<<16)|x)
+
    def down(x,y):
     (root/'pressed.flag').unlink(missing_ok=True)
+    move(x,y)
     u.PostMessageW(h,0x201,1,(y<<16)|x);wait('pressed.flag')
    down(20,45)
    u.PostMessageW(h,0x202,0,(45<<16)|20);wait('saved.flag','saved')
    down(20,80)
    u.PostMessageW(h,0x202,0,(80<<16)|20);wait('checked.flag','true')
    down(100,110)
-   u.PostMessageW(h,0x200,1,(110<<16)|390);wait('level.flag','high')
+   move(390,110);wait('level.flag','high')
    u.PostMessageW(h,0x202,0,(110<<16)|390)
    u.PostMessageW(h,0x10,0,0)
    assert p.wait(timeout=30)==0
    assert (root/'closed.flag').read_text()=='closed'
    (root/'probe-result.json').write_text(json.dumps(dict(image=image,button=True,checkbox=True,slider=True,close=True),indent=2))
   finally:
+   if 'saved_cursor' in globals():u.SetCursorPos(saved_cursor.x,saved_cursor.y)
    if p.poll() is None:p.kill();p.wait()
 except Exception:
  (root/'probe-error.txt').write_text(traceback.format_exc(),encoding='utf-8');raise

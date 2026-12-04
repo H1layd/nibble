@@ -104,3 +104,7 @@ old uppercase/unknown-character limitations. Native font selection on macOS/Linu
 currently raises a recoverable error; the default headless pixel renderer still
 works. Synchronize concurrent mutations of Draw/its buffers yourself. Custom TTF
 loading and text editing are outside this version.
+
+Validation (2026-12-04): pixel scaling/layout tests pass on macOS and Linux. On a
+live Windows desktop, installed fonts, Cyrillic, clipping, widgets and the font
+demo pass. After 1,000 native text-rendering cycles GDI object counts stayed 1 -> 1.
