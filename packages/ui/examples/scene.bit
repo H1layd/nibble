@@ -1,0 +1,71 @@
+use "../lib.bit" as ui;
+# A complete scene assembled from the public drawing/context/widget APIs.
+fn render(ui.Draw d, num elapsed) {
+    num width = d >> width, height = d >> height;
+    do(d >> fill(0xFF101416));
+    if width < 720 or height < 540 {
+        do(d >> text(24, 24, "Resize to at least 720 x 540", 0xFFE7EEEA)); return;
+    }
+    do(d >> text(28, 24, "B /", 0xFFA8E6CB));
+    do(d >> text(82, 24, "BIT UI", 0xFFE7EEEA));
+    do(d >> text(width - 230, 28, "DESIGN PLAYGROUND", 0xFF83938C));
+    do(d >> line(24, 64, width - 24, 64, 0xFF2A3430));
+    ui.Box content = ui.box(24, 88, width - 48, height - 112);
+    ui.Box left = content >> column(0, 3, 20);
+    num panel_x = (left >> x) + (left >> width) + 20;
+    num panel_w = width - 24 - panel_x;
+    do(d >> font("Segoe UI", 32) >> text(24, 91, "Make it yours.", 0xFFF0F5F1));
+    do(d >> font("Segoe UI", 15) >> text(24, 141, "A canvas, not a cage.", 0xFF8F9F97));
+    do(d >> text(24, 165, "Every pixel. Every transition.", 0xFF8F9F97));
+    ui.Style skin = ui.dark();
+    do(skin >> radius(10) >> padding(14) >> background(0xFF24342D) >> hover(0xFF344C3F));
+    do(skin >> pressed(0xFF426B53) >> accent(0xFFB7EDCC) >> ink(0xFFE5F5EA));
+    do(d >> style(skin));
+    bool calm = d >> checkbox_at("motion-setting", "Reduced motion", false, 24, 220, left >> width, 32);
+    do(d >> reduced_motion(calm));
+    dec intensity = d >> slider_at("intensity", 0.72, 0.0, 1.0, 24, 310, left >> width, 10);
+    do(d >> text(24, 280, "ACCENT INTENSITY", 0xFF8F9F97));
+    do(d >> text(24, 340, "Drag to change the palette", 0xFF8F9F97));
+    if d >> button_at("restart", "Replay entrance", 24, 403, left >> width, 44) {
+        do(d >> forget_motion("entrance") >> motion("entrance", 0.0));
+    }
+    do(d >> font("Segoe UI", 13) >> text(24, height - 76, "Native window. Bit pixels.", 0xFF8F9F97));
+    do(d >> text(24, height - 54, "No browser or renderer process.", 0xFF8F9F97));
+    do(d >> motion("entrance", 0.0));
+    dec reveal = d >> animate("entrance", 1.0, 700, "out");
+    num slide = ((1.0 - reveal) * 32.0) >> fixed(0) >> num;
+    num alpha = (reveal * 255.0) >> fixed(0) >> num;
+    num accent = ui.mix_color(0xFF6D96B4, 0xFFB7EDCC, intensity);
+    do(d >> save >> translate(0, slide) >> opacity(alpha));
+    do(d >> shadow(panel_x, 88, panel_w, 214, 18, 12, 0xFF000000));
+    do(d >> rounded(panel_x, 88, panel_w, 214, 18, 0xFF1C2822));
+    do(d >> save >> clip(panel_x + 18, 88, panel_w - 36, 214));
+    do(d >> gradient(panel_x + 18, 88, panel_w - 36, 214, 0xFF22392C, 0xFF18221E, false));
+    do(d >> restore >> border(panel_x, 88, panel_w, 214, 18, 1, 0xFF3A5443));
+    do(d >> font("Segoe UI", 14) >> text(panel_x + 24, 109, "LIVE PREVIEW / 01", accent));
+    do(d >> font("Segoe UI", 32) >> text(panel_x + 24, 140, "Space to create.", 0xFFF0F5F1));
+    do(d >> font("Segoe UI", 15) >> text(panel_x + 24, 190, "Layer, clip, animate and compose.", 0xFFADBEB3));
+    do(d >> text(panel_x + 24, 217, "Real controls. Your visual language.", 0xFFADBEB3));
+    # Slow indicator, animated from the last displayed position on each retarget.
+    dec target = 0.2;
+    if elapsed % 2400 < 1200 { do(target >> ch(0.85)); }
+    do(d >> motion("meter", 0.0));
+    dec meter = d >> animate("meter", target, 900, "smooth");
+    num filled = (meter * (panel_w - 48)) >> fixed(0) >> num;
+    do(d >> rounded(panel_x + 24, 265, panel_w - 48, 6, 3, 0xFF34493C));
+    do(d >> rounded(panel_x + 24, 265, filled, 6, 3, accent));
+    ui.Box cards = ui.box(panel_x, 322, panel_w, 116);
+    ui.Box a = cards >> column(0, 2, 16), b = cards >> column(1, 2, 16);
+    do(d >> rounded(a >> x, a >> y, a >> width, a >> height, 14, 0xFF1C2327));
+    do(d >> rounded(b >> x, b >> y, b >> width, b >> height, 14, 0xFF26231F));
+    do(d >> font("Segoe UI", 13) >> text((a >> x) + 18, 337, "COMPOSITION", 0xFF91ADBF));
+    do(d >> text((b >> x) + 18, 337, "MOTION", 0xFFCEAD83));
+    do(d >> font("Segoe UI", 23) >> text((a >> x) + 18, 367, "Your layout", 0xFFE8F0F5));
+    do(d >> text((b >> x) + 18, 367, "Your rhythm", 0xFFF1E8DC));
+    do(d >> font("Segoe UI", 13) >> text((a >> x) + 18, 407, "RESPONSIVE RECTANGLES", 0xFF7E929F));
+    do(d >> text((b >> x) + 18, 407, "INTERRUPTIBLE TWEENS", 0xFFAC9580));
+    do(d >> rounded(panel_x, 458, panel_w, height - 482, 14, 0xFF181F1C));
+    do(d >> font("Segoe UI", 16) >> text(panel_x + 20, 478, "Small details. Big difference.", 0xFFD8E5DC));
+    do(d >> font("Segoe UI", 13) >> text(panel_x + 20, 513, "Rounded edges / gradients / soft shadows", 0xFF8F9F97));
+    do(d >> restore);
+}

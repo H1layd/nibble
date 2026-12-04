@@ -14,6 +14,28 @@
 #     }
 # }
 
+# Appearance belongs to Draw; copy a Style before customizing a shared theme.
+record Style:
+    num background;
+    num hover;
+    num pressed;
+    num ink;
+    num accent;
+    num radius;
+    num padding;
+
+record PaintState:
+    num x; num y; num left; num top; num right; num bottom; num alpha;
+    string family; num size; num height;
+
+record Motion:
+    dec source; dec target; num started; num duration; string curve;
+
+fn dark() { return Style(0xFF303C4B, 0xFF40536A, 0xFF4A78B0, 0xFFE6EDF3, 0xFF80D6AF, 0, 8); }
+fn light() { return Style(0xFFE7EBF0, 0xFFD8E1ED, 0xFFADC9ED, 0xFF172335, 0xFF2167BA, 8, 12); }
+fn _paint_states() { mas values = (PaintState); return values; }
+fn _motions() { map values = (Motion); return values; }
+
 record Draw:
     mb(window) handle;
     bytes pixels;
@@ -34,6 +56,14 @@ record Draw:
     string selected_font;
     num font_pixels;
     num letter_height;
+    num origin_x; num origin_y;
+    num clip_left; num clip_top; num clip_right; num clip_bottom;
+    num paint_alpha;
+    mas(PaintState) paint_stack;
+    Style appearance;
+    map(Motion) motions;
+    num frame_ms;
+    bool reduce_motion;
 
 fn _bool_map() { map values = (bool); return values; }
 fn _dec_map() { map values = (dec); return values; }
@@ -43,26 +73,54 @@ fn surface(num width, num height) {
         do(term >> fail("ui: dimensions must be in 0..32768"));
     }
     return Draw(none, mem >> take(width * height * 4), width, height, false,
-        0, 0, false, false, false, false, 12, "", _bool_map(), _dec_map(), _bool_map(), "pixel", 7, 7);
+        0, 0, false, false, false, false, 12, "", _bool_map(), _dec_map(), _bool_map(), "pixel", 7, 7, 0, 0, 0, 0, width, height, 255, _paint_states(), dark(), _motions(), 0, false);
 }
 fn _live(Draw d) {
     if d >> closed { do(term >> fail("ui: drawing surface is closed")); }
 }
+fn _channel(num color, num shift) { return color >> shift_right(shift) >> bit_and(255); }
+fn _blend(num source, num dest, num alpha) {
+    num result = 0;
+    for i in 0:3 {
+        num shift = i * 8;
+        num value = (_channel(source, shift) * alpha + _channel(dest, shift) * (255 - alpha) + 127) / 255;
+        do(result >> ch(result + (value >> shift_left(shift))));
+    }
+    return result;
+}
 fn _pixel(Draw d, num x, num y, num color) {
-    if x >= 0 and y >= 0 and x < d >> width and y < d >> height {
-        do(d >> pixels >> write((y * (d >> width) + x) * 4, color, "u32", "little"));
+    do(x >> ch(x + (d >> origin_x))); do(y >> ch(y + (d >> origin_y)));
+    if x >= d >> clip_left and y >= d >> clip_top and x < d >> clip_right and y < d >> clip_bottom {
+        num offset = (y * (d >> width) + x) * 4;
+        num alpha = d >> paint_alpha;
+        if alpha == 0 { return; }
+        if alpha != 255 { do(color >> ch(_blend(color, d >> pixels >> read(offset, "u32", "little"), alpha))); }
+        do(d >> pixels >> write(offset, color, "u32", "little"));
     }
 }
 fn rect(Draw d, num x, num y, num width, num height, num color) {
     do(_live(d));
     if width <= 0 or height <= 0 { return d; }
-    num x0 = x, y0 = y, x1 = x + width, y1 = y + height;
-    if x0 < 0 { do(x0 >> ch(0)); }
-    if y0 < 0 { do(y0 >> ch(0)); }
-    if x1 > d >> width { do(x1 >> ch(d >> width)); }
-    if y1 > d >> height { do(y1 >> ch(d >> height)); }
+    num ox = d >> origin_x, oy = d >> origin_y;
+    num x0 = x + ox, y0 = y + oy, x1 = x0 + width, y1 = y0 + height;
+    if x0 < d >> clip_left { do(x0 >> ch(d >> clip_left)); }
+    if y0 < d >> clip_top { do(y0 >> ch(d >> clip_top)); }
+    if x1 > d >> clip_right { do(x1 >> ch(d >> clip_right)); }
+    if y1 > d >> clip_bottom { do(y1 >> ch(d >> clip_bottom)); }
+    num alpha = d >> paint_alpha, stride = (d >> width) * 4;
+    bytes pixels = d >> pixels;
+    if alpha == 0 { return d; }
     for row in y0:y1 - 1 {
-        for col in x0:x1 - 1 { do(_pixel(d, col, row, color)); }
+        num start = row * stride + x0 * 4, end = row * stride + x1 * 4;
+        if alpha == 255 {
+            while start < end { do(pixels >> write(start, color, "u32", "little")); do(start >> ch(start + 4)); }
+        } else {
+            while start < end {
+                num old = pixels >> read(start, "u32", "little");
+                do(pixels >> write(start, _blend(color, old, alpha), "u32", "little"));
+                do(start >> ch(start + 4));
+            }
+        }
     }
     return d;
 }
@@ -255,8 +313,7 @@ fn _text_y(Draw d, num y) { return y + (_row_height(d) - (d >> letter_height)) /
 fn text(Draw d, num x, num y, string value, num color) {
     do(_live(d));
     if d >> selected_font != "pixel" {
-        mas geometry = (d >> width, d >> height, x, y, color);
-        do(ui_draw_text(d >> pixels, geometry, value, d >> selected_font, d >> font_pixels));
+        do(_native_text(d, x, y, value, color));
         return d;
     }
     if (_font >> sz) == 0 { do(_init_font()); }
@@ -285,6 +342,7 @@ fn frame_input(Draw d, num x, num y, bool held, bool pressed, bool released) {
     do(_live(d));
     do(d >> mouse_x(x) >> mouse_y(y) >> left(held) >> pressed(pressed) >> released(released));
     do(d >> cursor(12) >> seen(_bool_map()));
+    do(_paint_reset(d));
     if not held and not released { do(d >> active("")); }
     return d;
 }
@@ -297,7 +355,10 @@ fn _row(Draw d, string id) {
     return y;
 }
 fn _inside(Draw d, num x, num y, num width, num height) {
-    return d >> mouse_x >= x and d >> mouse_y >= y and d >> mouse_x < x + width and d >> mouse_y < y + height;
+    num mx = d >> mouse_x, my = d >> mouse_y;
+    return mx >= d >> clip_left and my >= d >> clip_top and mx < d >> clip_right and my < d >> clip_bottom and
+        mx >= x + (d >> origin_x) and my >= y + (d >> origin_y) and
+        mx < x + (d >> origin_x) + width and my < y + (d >> origin_y) + height;
 }
 fn _clicked(Draw d, string id, num y, num width) {
     bool hot = _inside(d, 12, y, width, _row_height(d));
@@ -308,7 +369,7 @@ fn _clicked(Draw d, string id, num y, num width) {
 }
 fn label(Draw d, string value) {
     do(_live(d));
-    do(text(d, 12, _text_y(d, d >> cursor), value, 0xFFE6EDF3));
+    do(text(d, 12, _text_y(d, d >> cursor), value, d >> appearance >> ink));
     num advance = (d >> letter_height) + 12;
     if advance < 24 { do(advance >> ch(24)); }
     do(d >> cursor((d >> cursor) + advance));
@@ -316,12 +377,13 @@ fn label(Draw d, string value) {
 }
 fn button(Draw d, string name) {
     num y = _row(d, name), width = (d >> width) - 24;
+    if width < 0 { do(width >> ch(0)); }
     bool hit = _clicked(d, name, y, width);
-    num color = 0xFF303C4B;
-    if _inside(d, 12, y, width, _row_height(d)) { do(color >> ch(0xFF40536A)); }
-    if (d >> active) == name and d >> left { do(color >> ch(0xFF4A78B0)); }
-    do(rect(d, 12, y, width, _row_height(d), color));
-    do(text(d, 20, _text_y(d, y), name, 0xFFE6EDF3));
+    num color = d >> appearance >> background;
+    if _inside(d, 12, y, width, _row_height(d)) { do(color >> ch(d >> appearance >> hover)); }
+    if (d >> active) == name and d >> left { do(color >> ch(d >> appearance >> pressed)); }
+    do(rounded(d, 12, y, width, _row_height(d), d >> appearance >> radius, color));
+    do(text(d, 20, _text_y(d, y), name, d >> appearance >> ink));
     return hit;
 }
 fn checkbox(Draw d, string name, bool initial) {
@@ -332,7 +394,7 @@ fn checkbox(Draw d, string name, bool initial) {
     num box_y = y + (_row_height(d) - 18) / 2;
     do(rect(d, 12, box_y, 18, 18, 0xFF40536A));
     if value { do(line(d, 15, box_y + 8, 20, box_y + 13, 0xFF80D6AF)); do(line(d, 20, box_y + 13, 27, box_y + 3, 0xFF80D6AF)); }
-    do(text(d, 38, _text_y(d, y), name, 0xFFE6EDF3));
+    do(text(d, 38, _text_y(d, y), name, d >> appearance >> ink));
     return value;
 }
 fn slider(Draw d, string name, dec initial, dec minimum, dec maximum) {
@@ -344,7 +406,7 @@ fn slider(Draw d, string name, dec initial, dec minimum, dec maximum) {
     if value > maximum { do(value >> ch(maximum)); }
     if d >> pressed and _inside(d, 12, y, width, _row_height(d)) { do(d >> active(name)); }
     if (d >> active) == name and (d >> left or d >> released) {
-        dec fraction = (d >> mouse_x) - 12;
+        dec fraction = (d >> mouse_x) - (d >> origin_x) - 12;
         do(fraction >> ch(fraction / width));
         if fraction < 0 { do(fraction >> ch(0)); }
         if fraction > 1 { do(fraction >> ch(1)); }
@@ -355,7 +417,7 @@ fn slider(Draw d, string name, dec initial, dec minimum, dec maximum) {
     num filled = (((value - minimum) / (maximum - minimum)) * width) >> fixed(0) >> num;
     do(rect(d, 12, y, width, _row_height(d), 0xFF303C4B));
     do(rect(d, 12, y, filled, _row_height(d), 0xFF315D80));
-    do(text(d, 20, _text_y(d, y), name, 0xFFE6EDF3));
+    do(text(d, 20, _text_y(d, y), name, d >> appearance >> ink));
     return value;
 }
 # State persists by label. Use a distinct label for each widget in a frame.
@@ -389,7 +451,7 @@ fn begin(all d) {
         do(d >> pixels(resized_pixels) >> width(width) >> height(height));
     }
     do(frame_input(d, f >> mouse_x, f >> mouse_y, f >> left, f >> left_pressed, f >> left_released));
-    do(d >> requested(f >> close_requested));
+    do(d >> requested(f >> close_requested) >> frame_ms(os >> clock));
     return d;
 }
 fn close_requested(Draw d) { return d >> requested; }
@@ -409,4 +471,327 @@ fn close(all d) {
         do((d >> handle >> get) >> close);
         do(release(d));
     }
+}
+
+# Drawing contexts are nested: origin, clip, opacity and font travel together.
+fn _paint_reset(Draw d) {
+    do(d >> origin_x(0) >> origin_y(0) >> clip_left(0) >> clip_top(0) >> clip_right(d >> width) >> clip_bottom(d >> height));
+    do(d >> paint_alpha(255) >> paint_stack(_paint_states()));
+}
+fn save(Draw d) {
+    do(_live(d));
+    if (d >> paint_stack >> sz) >= 128 { do(term >> fail("ui: drawing context nesting exceeds 128")); }
+    do(d >> paint_stack >> add(PaintState(d >> origin_x, d >> origin_y, d >> clip_left, d >> clip_top,
+        d >> clip_right, d >> clip_bottom, d >> paint_alpha, d >> selected_font, d >> font_pixels, d >> letter_height)));
+    return d;
+}
+fn restore(Draw d) {
+    do(_live(d));
+    mas(PaintState) stack = d >> paint_stack;
+    num count = stack >> sz;
+    if count == 0 { do(term >> fail("ui: restore without save")); }
+    num index = count - 1;
+    if index >= 0 and index < (stack >> sz) {
+        PaintState state = stack >> get(index);
+        do(stack >> remove(index));
+        do(d >> origin_x(state >> x) >> origin_y(state >> y) >> clip_left(state >> left) >> clip_top(state >> top));
+        do(d >> clip_right(state >> right) >> clip_bottom(state >> bottom) >> paint_alpha(state >> alpha));
+        do(d >> selected_font(state >> family) >> font_pixels(state >> size) >> letter_height(state >> height));
+    }
+    return d;
+}
+fn translate(Draw d, num x, num y) {
+    do(_live(d));
+    num nx = (d >> origin_x) + x, ny = (d >> origin_y) + y;
+    if x < -1000000 or x > 1000000 or y < -1000000 or y > 1000000 or
+        nx < -1000000 or nx > 1000000 or ny < -1000000 or ny > 1000000 {
+        do(term >> fail("ui: translation exceeds 1000000 pixels"));
+    }
+    do(d >> origin_x(nx) >> origin_y(ny)); return d;
+}
+fn _geometry(num x, num y, num width, num height) {
+    if x < -1000000 or x > 1000000 or y < -1000000 or y > 1000000 or
+        width < 0 or height < 0 or width > 32768 or height > 32768 {
+        do(term >> fail("ui: invalid geometry (coordinates +/-1000000, dimensions 0..32768)"));
+    }
+}
+fn clip(Draw d, num x, num y, num width, num height) {
+    do(_live(d)); do(_geometry(x, y, width, height));
+    do(x >> ch(x + (d >> origin_x))); do(y >> ch(y + (d >> origin_y)));
+    num right = x + width, bottom = y + height;
+    if x < d >> clip_left { do(x >> ch(d >> clip_left)); }
+    if y < d >> clip_top { do(y >> ch(d >> clip_top)); }
+    if right > d >> clip_right { do(right >> ch(d >> clip_right)); }
+    if bottom > d >> clip_bottom { do(bottom >> ch(d >> clip_bottom)); }
+    if right < x { do(right >> ch(x)); }
+    if bottom < y { do(bottom >> ch(y)); }
+    do(d >> clip_left(x) >> clip_top(y) >> clip_right(right) >> clip_bottom(bottom)); return d;
+}
+fn opacity(Draw d, num alpha) {
+    do(_live(d));
+    if alpha < 0 or alpha > 255 { do(term >> fail("ui: opacity must be in 0..255")); }
+    do(d >> paint_alpha((d >> paint_alpha) * alpha / 255)); return d;
+}
+fn style(Draw d, Style value) {
+    do(_live(d));
+    if value >> radius < 0 or value >> radius > 16384 or value >> padding < 0 or value >> padding > 256 {
+        do(term >> fail("ui: style radius must be 0..16384 and padding 0..256"));
+    }
+    # Snapshot: later mutations of the caller's Style cannot invalidate this Draw.
+    do(d >> appearance(Style(value >> background, value >> hover, value >> pressed, value >> ink,
+        value >> accent, value >> radius, value >> padding))); return d;
+}
+fn mix_color(num a, num b, dec amount) {
+    if not (amount >= 0.0 and amount <= 1.0) { do(term >> fail("ui: color mix must be in 0..1")); }
+    num alpha = (amount * 255.0) >> fixed(0) >> num;
+    return _blend(b, a, alpha);
+}
+fn _radius(num width, num height, num radius) {
+    if radius < 0 or radius > 16384 { do(term >> fail("ui: radius must be in 0..16384")); }
+    if radius > width / 2 { do(radius >> ch(width / 2)); }
+    if radius > height / 2 { do(radius >> ch(height / 2)); }
+    return radius;
+}
+fn _inset(num height, num radius, num row) {
+    if radius == 0 { return 0; }
+    num dy = 0;
+    if row < radius { do(dy >> ch(2 * radius - 2 * row - 1)); }
+    else if row >= height - radius { do(dy >> ch(2 * row + 1 - 2 * (height - radius))); }
+    else { return 0; }
+    num low = 0, high = radius;
+    while low < high {
+        num middle = (low + high) / 2, dx = 2 * radius - 2 * middle - 1;
+        if dx * dx + dy * dy <= 4 * radius * radius { do(high >> ch(middle)); }
+        else { do(low >> ch(middle + 1)); }
+    }
+    return low;
+}
+fn rounded(Draw d, num x, num y, num width, num height, num radius, num color) {
+    do(_live(d)); do(_geometry(x, y, width, height));
+    do(radius >> ch(_radius(width, height, radius)));
+    num top = 0, bottom = height;
+    if y + (d >> origin_y) < d >> clip_top { do(top >> ch((d >> clip_top) - y - (d >> origin_y))); }
+    if y + height + (d >> origin_y) > d >> clip_bottom { do(bottom >> ch((d >> clip_bottom) - y - (d >> origin_y))); }
+    for row in top:bottom - 1 {
+        num inset = _inset(height, radius, row);
+        do(rect(d, x + inset, y + row, width - 2 * inset, 1, color));
+    }
+    return d;
+}
+fn border(Draw d, num x, num y, num width, num height, num radius, num thickness, num color) {
+    do(_live(d)); do(_geometry(x, y, width, height));
+    do(radius >> ch(_radius(width, height, radius)));
+    if thickness < 0 or thickness > 16384 { do(term >> fail("ui: border thickness must be in 0..16384")); }
+    if thickness == 0 { return d; }
+    num inner_radius = radius - thickness;
+    if inner_radius < 0 { do(inner_radius >> ch(0)); }
+    for row in 0:height - 1 {
+        num inset = _inset(height, radius, row), inner = width / 2;
+        if row >= thickness and row < height - thickness and width > 2 * thickness {
+            do(inner >> ch(thickness + _inset(height - 2 * thickness, inner_radius, row - thickness)));
+            do(rect(d, x + inset, y + row, inner - inset, 1, color));
+            do(rect(d, x + width - inner, y + row, inner - inset, 1, color));
+        } else { do(rect(d, x + inset, y + row, width - 2 * inset, 1, color)); }
+    }
+    return d;
+}
+# vertical=false gives a horizontal gradient. Endpoints are included.
+fn gradient(Draw d, num x, num y, num width, num height, num first, num last, bool vertical) {
+    do(_live(d)); do(_geometry(x, y, width, height));
+    num length = width;
+    if vertical { do(length >> ch(height)); }
+    for i in 0:length - 1 {
+        num alpha = 0;
+        if length > 1 { do(alpha >> ch(i * 255 / (length - 1))); }
+        num color = _blend(last, first, alpha);
+        if vertical { do(rect(d, x, y + i, width, 1, color)); }
+        else { do(rect(d, x + i, y, 1, height, color)); }
+    }
+    return d;
+}
+# Layered soft shadow, bounded to 32 pixels of spread. Draw before the panel.
+fn shadow(Draw d, num x, num y, num width, num height, num radius, num spread, num color) {
+    do(_live(d)); do(_geometry(x, y, width, height));
+    do(radius >> ch(_radius(width, height, radius)));
+    if spread < 0 or spread > 32 or width + 2 * spread > 32768 or height + 2 * spread > 32768 {
+        do(term >> fail("ui: shadow spread must be in 0..32 and fit drawing dimensions"));
+    }
+    do(_geometry(x - spread, y - spread, width + 2 * spread, height + 2 * spread));
+    num old = d >> paint_alpha;
+    if spread == 0 { return d; }
+    # Only the outer rings can be visible after the panel is painted. Each pixel
+    # is visited once, rather than filling the entire panel for every layer.
+    for grow in 1:spread {
+        do(d >> paint_alpha(old * (spread - grow + 1) / (2 * spread)));
+        do(border(d, x - grow, y - grow, width + 2 * grow, height + 2 * grow, radius + grow, 1, color));
+    }
+    do(d >> paint_alpha(old)); return d;
+}
+fn _native_text(Draw d, num x, num y, string value, num color) {
+    if d >> paint_alpha == 0 { return; }
+    num left = d >> clip_left, top = d >> clip_top;
+    num width = (d >> clip_right) - left, height = (d >> clip_bottom) - top;
+    if width <= 0 or height <= 0 { return; }
+    if left == 0 and top == 0 and width == d >> width and height == d >> height and d >> paint_alpha == 255 {
+        mas geometry = (width, height, x + (d >> origin_x), y + (d >> origin_y), color);
+        do(ui_draw_text(d >> pixels, geometry, value, d >> selected_font, d >> font_pixels)); return;
+    }
+    bytes mask = mem >> take(width * height * 4);
+    recover {
+        for i in 0:width * height - 1 { do(mask >> write(i * 4, 0, "u32", "little")); }
+        mas geometry = (width, height, x + (d >> origin_x) - left, y + (d >> origin_y) - top, 0xFFFFFFFF);
+        do(ui_draw_text(mask, geometry, value, d >> selected_font, d >> font_pixels));
+        for row in 0:height - 1 {
+            for col in 0:width - 1 {
+                num coverage = mask >> get((row * width + col) * 4, 0);
+                if coverage > 0 {
+                    num offset = ((top + row) * (d >> width) + left + col) * 4;
+                    num alpha = coverage * (d >> paint_alpha) / 255;
+                    num old = d >> pixels >> read(offset, "u32", "little");
+                    do(d >> pixels >> write(offset, _blend(color, old, alpha), "u32", "little"));
+                }
+            }
+        }
+    } else {
+        string error = term >> error;
+        do(mask >> free); do(term >> fail(error));
+    }
+    do(mask >> free);
+}
+# Explicit rectangles and IDs separate widget identity from its displayed text.
+fn _widget(Draw d, string id, num x, num y, num width, num height) {
+    do(_live(d)); do(_geometry(x, y, width, height));
+    if id == "" { do(term >> fail("ui: widget ID cannot be empty")); }
+    if d >> seen >> has(id) { do(term >> fail("ui: duplicate widget label in a frame: {id}")); }
+    do(d >> seen >> set(id, true));
+    bool hot = _inside(d, x, y, width, height);
+    if hot and d >> pressed { do(d >> active(id)); }
+    bool hit = hot and d >> released and (d >> active) == id;
+    if d >> released and (d >> active) == id { do(d >> active("")); }
+    return hit;
+}
+fn hovered(Draw d, num x, num y, num width, num height) {
+    do(_live(d)); do(_geometry(x, y, width, height)); return _inside(d, x, y, width, height);
+}
+fn button_at(Draw d, string id, string caption, num x, num y, num width, num height) {
+    bool hit = _widget(d, id, x, y, width, height);
+    Style s = d >> appearance;
+    num color = s >> background;
+    if _inside(d, x, y, width, height) { do(color >> ch(s >> hover)); }
+    if (d >> active) == id and d >> left { do(color >> ch(s >> pressed)); }
+    do(rounded(d, x, y, width, height, s >> radius, color));
+    do(save(d) >> clip(x, y, width, height));
+    do(text(d, x + (s >> padding), y + (height - (d >> letter_height)) / 2, caption, s >> ink));
+    do(restore(d)); return hit;
+}
+fn checkbox_at(Draw d, string id, string caption, bool initial, num x, num y, num width, num height) {
+    bool value = d >> checks >> get(id, initial);
+    if _widget(d, id, x, y, width, height) { do(value >> ch(not value)); }
+    do(d >> checks >> set(id, value));
+    Style s = d >> appearance;
+    num side = height;
+    if side > 20 { do(side >> ch(20)); }
+    if side > width { do(side >> ch(width)); }
+    do(rounded(d, x, y + (height - side) / 2, side, side, s >> radius, s >> background));
+    if value and side > 8 { do(rounded(d, x + 4, y + (height - side) / 2 + 4, side - 8, side - 8, 2, s >> accent)); }
+    do(save(d) >> clip(x, y, width, height) >> text(x + side + 8, y + (height - (d >> letter_height)) / 2, caption, s >> ink) >> restore);
+    return value;
+}
+fn slider_at(Draw d, string id, dec initial, dec minimum, dec maximum, num x, num y, num width, num height) {
+    if not (minimum < maximum) { do(term >> fail("ui: slider minimum must be below maximum")); }
+    # Keep capture through release so the final drag position is applied.
+    string active = d >> active;
+    do(_widget(d, id, x, y, width, height));
+    dec value = d >> sliders >> get(id, initial);
+    if (d >> active) == id and d >> left or active == id and d >> released {
+        dec fraction = (d >> mouse_x) - (d >> origin_x) - x;
+        num denominator = width;
+        if denominator < 1 { do(denominator >> ch(1)); }
+        do(fraction >> ch(fraction / denominator));
+        if fraction < 0 { do(fraction >> ch(0)); }
+        if fraction > 1 { do(fraction >> ch(1)); }
+        do(value >> ch(minimum + fraction * (maximum - minimum)));
+    }
+    if value < minimum { do(value >> ch(minimum)); }
+    if value > maximum { do(value >> ch(maximum)); }
+    do(d >> sliders >> set(id, value));
+    Style s = d >> appearance;
+    num filled = ((value - minimum) / (maximum - minimum) * width) >> fixed(0) >> num;
+    do(rounded(d, x, y, width, height, s >> radius, s >> background));
+    do(save(d) >> clip(x, y, filled, height) >> rounded(x, y, width, height, s >> radius, s >> accent) >> restore);
+    return value;
+}
+fn frame_time(Draw d, num milliseconds) {
+    do(_live(d));
+    if milliseconds < d >> frame_ms { do(term >> fail("ui: frame time cannot move backwards")); }
+    do(d >> frame_ms(milliseconds)); return d;
+}
+fn reduced_motion(Draw d, bool enabled) { do(_live(d)); do(d >> reduce_motion(enabled)); return d; }
+fn easing(dec t, string curve) {
+    if not (t >= 0.0 and t <= 1.0) { do(term >> fail("ui: easing time must be in 0..1")); }
+    if curve == "linear" { return t; }
+    if curve == "in" { return t * t * t; }
+    if curve == "out" { dec inverse = 1.0 - t; return 1.0 - inverse * inverse * inverse; }
+    if curve == "smooth" { return t * t * (3.0 - 2.0 * t); }
+    do(term >> fail("ui: unknown easing (use linear, in, out or smooth)")); return 0.0;
+}
+fn _motion_value(Draw d, Motion m) {
+    if d >> reduce_motion or m >> duration == 0 or (d >> frame_ms) - (m >> started) >= m >> duration { return m >> target; }
+    dec t = (d >> frame_ms) - (m >> started);
+    do(t >> ch(t / (m >> duration)));
+    return (m >> source) + ((m >> target) - (m >> source)) * easing(t, m >> curve);
+}
+fn motion(Draw d, string id, dec initial) {
+    do(_live(d));
+    if id == "" or not (initial >= -1e15 and initial <= 1e15) { do(term >> fail("ui: motion needs an ID and a finite value in +/-1e15")); }
+    if not (d >> motions >> has(id)) {
+        if (d >> motions >> sz) >= 4096 { do(term >> fail("ui: too many motion IDs; forget unused animations")); }
+        do(d >> motions >> set(id, Motion(initial, initial, d >> frame_ms, 0, "linear")));
+    }
+    return d;
+}
+fn animate(Draw d, string id, dec target, num duration, string curve) {
+    do(_live(d));
+    if not (target >= -1e15 and target <= 1e15) { do(term >> fail("ui: animation value must be finite and in +/-1e15")); }
+    if duration < 0 or duration > 86400000 { do(term >> fail("ui: animation duration must be in 0..86400000 ms")); }
+    do(easing(0.0, curve));
+    do(motion(d, id, target));
+    Motion m = d >> motions >> get(id);
+    dec value = _motion_value(d, m);
+    if target != m >> target {
+        do(m >> source(value) >> target(target) >> started(d >> frame_ms) >> duration(duration) >> curve(curve));
+    }
+    if d >> reduce_motion { do(m >> source(target) >> duration(0)); return target; }
+    return _motion_value(d, m);
+}
+fn forget_motion(Draw d, string id) { do(_live(d)); do(d >> motions >> remove(id)); return d; }
+fn clear_motion(Draw d) { do(_live(d)); do(d >> motions(_motions())); return d; }
+
+# Responsive layout helpers: split any rectangle, including one based on window size.
+record Box:
+    num x; num y; num width; num height;
+fn box(num x, num y, num width, num height) { do(_geometry(x, y, width, height)); return Box(x, y, width, height); }
+fn inset(Box area, num padding) {
+    if padding < 0 or padding > 16384 or padding * 2 > area >> width or padding * 2 > area >> height {
+        do(term >> fail("ui: padding does not fit box"));
+    }
+    return box((area >> x) + padding, (area >> y) + padding, (area >> width) - 2 * padding, (area >> height) - 2 * padding);
+}
+fn column(Box area, num index, num count, num gap) {
+    if count < 1 or count > 1024 or index < 0 or index >= count or gap < 0 or gap > 32768 {
+        do(term >> fail("ui: invalid layout split"));
+    }
+    num available = (area >> width) - (count - 1) * gap;
+    if available < 0 { do(term >> fail("ui: gaps do not fit box")); }
+    num start = available * index / count, end = available * (index + 1) / count;
+    return box((area >> x) + start + index * gap, area >> y, end - start, area >> height);
+}
+fn row(Box area, num index, num count, num gap) {
+    if count < 1 or count > 1024 or index < 0 or index >= count or gap < 0 or gap > 32768 {
+        do(term >> fail("ui: invalid layout split"));
+    }
+    num available = (area >> height) - (count - 1) * gap;
+    if available < 0 { do(term >> fail("ui: gaps do not fit box")); }
+    num start = available * index / count, end = available * (index + 1) / count;
+    return box(area >> x, (area >> y) + start + index * gap, area >> width, end - start);
 }

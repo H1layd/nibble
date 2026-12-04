@@ -59,6 +59,15 @@ def main():
             output=run([binary],cwd=project,env=env)
             assert 'прошло 1, упало 0' in output,output
             print('offline ui font scale/layout passed '+str(target),flush=True)
+        design_source=project/'design_tests.bit'
+        design_source.write_text((ROOT/'tests/ui_design.bit').read_text().replace('use "../packages/ui/lib.bit" as ui;','use ui;').replace('use "../packages/test/lib.bit" as test;','use test;'),encoding='utf-8')
+        for target in flags:
+            binary=work/('design-tests.exe' if os.name=='nt' else 'design-tests')
+            binary.unlink(missing_ok=True)
+            run([compiler,'build',design_source,*target,'-o',binary],cwd=project,env=env)
+            output=run([binary],cwd=project,env=env)
+            assert 'прошло 5, упало 0' in output,output
+            print('offline ui contexts/styles/layout/animation passed '+str(target),flush=True)
         for file in ['lib.bit','README.md','README.ru.md','bit.pkg']:
             paths=list((work/'cache/nibble/ui').rglob(file));assert len(paths)==1,file
             assert paths[0].read_bytes()==(origin/'packages/ui'/file).read_bytes(),file
@@ -82,12 +91,22 @@ def main():
         demo_source=project/'fonts_demo.bit'
         demo_source.write_text((ROOT/'tests/ui_fonts_demo.bit').read_text().replace('use "../packages/ui/lib.bit" as ui;','use ui;'),encoding='utf-8')
         run([compiler,'build',demo_source,'--os','windows','-o',args.artifacts/'fonts-demo.exe'],cwd=project,env=env)
+        design_binary=args.artifacts/'design-tests.exe'
+        run([compiler,'build',design_source,'--os','windows','-o',design_binary],cwd=project,env=env)
+        design_native=project/'design_native.bit'
+        design_native.write_text((ROOT/'tests/ui_design_windows.bit').read_text().replace('use "../packages/ui/lib.bit" as ui;','use ui;').replace('use "../packages/test/lib.bit" as test;','use test;'),encoding='utf-8')
+        run([compiler,'build',design_native,'--os','windows','-o',args.artifacts/'design-native.exe'],cwd=project,env=env)
+        installed=next((work/'cache/nibble/ui').rglob('lib.bit')).parent
+        for name in ['design.bit','scene.bit']:
+            (project/name).write_text((installed/'examples'/name).read_text().replace('use "../lib.bit" as ui;','use ui;'),encoding='utf-8')
+        run([compiler,'build',project/'design.bit','--os','windows','-o',args.artifacts/'design-demo.exe'],cwd=project,env=env)
         if not args.windows_host:return
         opts=['-o','BatchMode=yes','-o','ConnectTimeout=10'];host=args.windows_host
         remote='bit-ui-'+uuid.uuid4().hex[:12];task='BitUI-'+remote[7:]
         run(['ssh',*opts,host,'mkdir '+remote])
         try:
-            run(['scp','-q',*opts,font_binary,ROOT/'tests/ui/font_resources.py',args.artifacts/'fonts-demo.exe',ROOT/'tests/ui/font_demo.py',binary,ROOT/'tests/ui/interactive.py',ROOT/'tests/ui/start.ps1',host+':'+remote+'/'])
+            run(['scp','-q',*opts,font_binary,ROOT/'tests/ui/font_resources.py',args.artifacts/'fonts-demo.exe',ROOT/'tests/ui/font_demo.py',binary,design_binary,args.artifacts/'design-native.exe',args.artifacts/'design-demo.exe',ROOT/'tests/ui/design_demo.py',ROOT/'tests/ui/interactive.py',ROOT/'tests/ui/start.ps1',host+':'+remote+'/'])
+            print(run(['ssh',*opts,host,f'cd {remote} && design-tests.exe && design-native.exe']),flush=True)
             run(['ssh',*opts,host,f'cd {remote} && python -X utf8 font_resources.py fonts.exe'])
             run(['ssh',*opts,host,f'powershell -NoProfile -ExecutionPolicy Bypass -File {remote}\\start.ps1 -TaskName {task}'])
             until=time.monotonic()+120
@@ -110,6 +129,17 @@ def main():
             run(['scp','-q',*opts,host+':'+remote+'/*.*',args.artifacts])
             if status!='OK':raise AssertionError((args.artifacts/'font-demo-error.txt').read_text())
             print('native font demo window opened, captured and closed',flush=True)
+            run(['ssh',*opts,host,f'powershell -NoProfile -ExecutionPolicy Bypass -File {remote}\\start.ps1 -TaskName {task} -ScriptName design_demo.py'])
+            until=time.monotonic()+120
+            while time.monotonic()<until:
+                status=run(['ssh',*opts,host,f"python -c \"from pathlib import Path; p=Path.home()/'{remote}'; print('OK' if (p/'design-result.json').exists() else 'FAIL' if (p/'design-error.txt').exists() else 'WAIT')\""]).strip()
+                if status!='WAIT':break
+                time.sleep(1)
+            else:raise TimeoutError('design demo desktop test')
+            run(['scp','-q',*opts,host+':'+remote+'/*.*',args.artifacts])
+            if status!='OK':raise AssertionError((args.artifacts/'design-error.txt').read_text())
+            print('native design demo: animation changed pixels; closed successfully',flush=True)
+
 
         finally:
             args.artifacts.mkdir(parents=True,exist_ok=True)

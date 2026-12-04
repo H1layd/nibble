@@ -1,0 +1,15 @@
+use "../lib.bit" as ui;
+use "scene.bit" as scene;
+host {
+    ui.Draw d = ui.create("Bit UI / Design playground", 940, 640);
+    num started = os >> clock, frames = 0;
+    while d >> alive {
+        do(d >> begin);
+        if d >> close_requested { do(d >> close); break; }
+        do(scene.render(d, (os >> clock) - started));
+        do(d >> finish);
+        do(frames >> ch(frames + 1));
+        do(term >> wait(16));
+    }
+    print("DESIGN_FRAMES {frames} ELAPSED_MS {(os >> clock) - started}");
+}

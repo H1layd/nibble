@@ -1,0 +1,124 @@
+use "../packages/ui/lib.bit" as ui;
+use "../packages/test/lib.bit" as test;
+fn pixel(ui.Draw d, num x, num y) { return d >> pixels >> read((y * (d >> width) + x) * 4, "u32", "little"); }
+fn contexts() {
+    ui.Draw d = ui.surface(64, 64);
+    do(d >> fill(0xFF000000) >> save >> translate(10, 12) >> clip(0, 0, 4, 4) >> opacity(128));
+    do(d >> rect(-10, -10, 40, 40, 0xFFFFFFFF));
+    do(test.eq(pixel(d, 10, 12), 0xFF808080));
+    do(test.eq(pixel(d, 9, 12), 0xFF000000));
+    do(test.eq(pixel(d, 14, 12), 0xFF000000));
+    do(d >> save >> clip(10, 10, 2, 2) >> fill(0xFFFFFFFF) >> restore >> restore);
+    do(d >> rect(0, 0, 1, 1, 0xFFAABBCC));
+    do(test.eq(pixel(d, 0, 0), 0xFFAABBCC));
+    do(test.eq(d >> paint_alpha, 255));
+    do(test.fails(() -> ui.restore(d)));
+    do(test.fails(() -> ui.opacity(d, 256)));
+    do(d >> save >> font("pixel", 14) >> restore);
+    do(test.eq(d >> font_pixels, 7));
+    do(d >> save >> clip(500, 500, 5, 5) >> text(0, 0, "A", 0xFFFFFFFF) >> restore);
+    do(d >> release);
+    ui.Draw tiny = ui.surface(1, 1);
+    do(test.is_false(tiny >> button("tiny")));
+    do(tiny >> release); return true;
+}
+fn shapes() {
+    ui.Draw d = ui.surface(64, 64);
+    do(d >> fill(0xFF000000) >> rounded(0, 0, 20, 20, 8, 0xFFFFFFFF));
+    do(test.eq(pixel(d, 0, 0), 0xFF000000));
+    do(test.eq(pixel(d, 10, 0), 0xFFFFFFFF));
+    do(test.eq(pixel(d, 19, 19), 0xFF000000));
+    do(d >> fill(0xFF000000) >> border(0, 0, 20, 20, 8, 2, 0xFFFFFFFF));
+    do(test.eq(pixel(d, 10, 0), 0xFFFFFFFF));
+    do(test.eq(pixel(d, 10, 2), 0xFF000000));
+    do(d >> gradient(0, 30, 3, 1, 0xFF000000, 0xFFFFFFFF, false));
+    do(test.eq(pixel(d, 0, 30), 0xFF000000));
+    do(test.eq(pixel(d, 1, 30), 0xFF7F7F7F));
+    do(test.eq(pixel(d, 2, 30), 0xFFFFFFFF));
+    do(d >> gradient(30, 0, 1, 3, 0xFF000000, 0xFFFFFFFF, true));
+    do(test.eq(pixel(d, 30, 2), 0xFFFFFFFF));
+    do(d >> shadow(30, 30, 10, 10, 3, 4, 0xFFFFFFFF));
+    do(test.is_true(pixel(d, 35, 29) != 0xFF000000));
+    do(test.eq(d >> paint_alpha, 255));
+    do(test.fails(() -> ui.shadow(d, 0, 0, 2, 2, 1, 33, 0)));
+    do(test.fails(() -> ui.rounded(d, 0, 0, -1, 2, 1, 0)));
+    do(test.fails(() -> ui.shadow(d, -1000000, 0, 2, 2, 1, 4, 0)));
+    do(test.eq(d >> paint_alpha, 255));
+    do(d >> shadow(0, 0, 0, 0, 0, 0, 0));
+    do(test.eq(ui.mix_color(0xFF000000, 0xFFFFFFFF, 0.5), 0xFF808080));
+    do(d >> release); return true;
+}
+fn widgets() {
+    ui.Draw d = ui.surface(100, 100);
+    ui.Style skin = ui.light();
+    do(skin >> radius(4) >> accent(0xFFFF8800));
+    do(d >> style(skin));
+    do(skin >> radius(-1));
+    do(test.eq(d >> appearance >> radius, 4));
+    do(d >> frame_input(25, 25, true, true, false) >> translate(20, 20));
+    do(test.is_false(d >> button_at("ok", "Save", 0, 0, 40, 20)));
+    do(d >> frame_input(25, 25, false, false, true) >> translate(20, 20));
+    do(test.is_true(d >> button_at("ok", "Renamed", 0, 0, 40, 20)));
+    do(test.fails(() -> ui.button_at(d, "ok", "Duplicate ID", 50, 0, 20, 20)));
+    # The hit rectangle is intersected with the current clip, in screen coordinates.
+    do(d >> frame_input(25, 25, true, true, false) >> translate(20, 20) >> clip(10, 0, 20, 20));
+    do(test.is_false(d >> button_at("clipped", "Hidden", 0, 0, 40, 20)));
+    do(test.eq(d >> active, ""));
+    do(d >> frame_input(40, 25, true, true, false) >> translate(20, 20));
+    do(test.eq(d >> slider_at("gain", 0.0, 0.0, 1.0, 0, 0, 40, 20), 0.5));
+    do(d >> frame_input(80, 25, false, false, true) >> translate(20, 20));
+    do(test.eq(d >> slider_at("gain", 0.0, 0.0, 1.0, 0, 0, 40, 20), 1.0));
+    do(d >> frame_input(0, 0, false, false, false));
+    do(test.is_true(d >> checkbox_at("tiny", "", true, 0, 0, 2, 2)));
+    do(d >> release); return true;
+}
+fn animations() {
+    ui.Draw d = ui.surface(1, 1);
+    do(d >> motion("x", 0.0));
+    do(test.eq(d >> animate("x", 100.0, 1000, "linear"), 0.0));
+    do(d >> frame_time(250));
+    do(test.eq(d >> animate("x", 100.0, 1000, "linear"), 25.0));
+    # Retargeting samples the current value and never jumps to the old endpoint.
+    do(test.eq(d >> animate("x", 0.0, 500, "linear"), 25.0));
+    do(d >> frame_time(500));
+    do(test.eq(d >> animate("x", 0.0, 500, "linear"), 12.5));
+    do(d >> frame_time(750));
+    do(test.eq(d >> animate("x", 0.0, 500, "linear"), 0.0));
+    do(test.eq(ui.easing(0.5, "smooth"), 0.5));
+    do(test.eq(ui.easing(0.5, "in"), 0.125));
+    do(test.eq(ui.easing(0.5, "out"), 0.875));
+    do(d >> reduced_motion(true));
+    do(test.eq(d >> animate("x", 99.0, 1000, "out"), 99.0));
+    do(d >> reduced_motion(false));
+    do(test.eq(d >> animate("x", 99.0, 1000, "out"), 99.0));
+    do(test.fails(() -> ui.frame_time(d, 749)));
+    do(test.fails(() -> ui.animate(d, "bad", 0.0, -1, "out")));
+    do(test.fails(() -> ui.animate(d, "bad", 0.0, 1, "unknown")));
+    do(d >> forget_motion("x"));
+    do(test.eq(d >> motions >> sz, 0));
+    do(d >> release); return true;
+}
+fn layout() {
+    ui.Box area = ui.box(10, 20, 101, 80);
+    ui.Box first = area >> column(0, 3, 4);
+    ui.Box last = area >> column(2, 3, 4);
+    do(test.eq(first >> x, 10));
+    do(test.eq(first >> width, 31));
+    do(test.eq((last >> x) + (last >> width), 111));
+    ui.Box padded = area >> inset(8);
+    do(test.eq(padded >> width, 85));
+    ui.Box bottom = area >> row(1, 2, 4);
+    do(test.eq((bottom >> y) + (bottom >> height), 100));
+    do(test.fails(() -> ui.column(area, 0, 0, 1)));
+    do(test.fails(() -> ui.row(area, 1, 2, 81)));
+    do(test.fails(() -> ui.inset(area, 41)));
+    return true;
+}
+host {
+    do(test.add("nested clipping, opacity, origins and font restore", contexts));
+    do(test.add("rounded geometry, hollow borders, gradients and shadows", shapes));
+    do(test.add("styled positioned widgets, identity and clipped input", widgets));
+    do(test.add("deterministic animation, interruption and reduced motion", animations));
+    do(test.add("responsive box splits and validation", layout));
+    do(test.run());
+}

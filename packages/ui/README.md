@@ -1,4 +1,4 @@
-# ui 0.2.0
+# ui 0.3.0
 
 An immediate-mode software UI written in bit. Windows 10+ uses native `window`
 primitives and GDI; drawing and widget logic can also be tested without a window
@@ -108,3 +108,141 @@ loading and text editing are outside this version.
 Validation (2026-12-04): pixel scaling/layout tests pass on macOS and Linux. On a
 live Windows desktop, installed fonts, Cyrillic, clipping, widgets and the font
 demo pass. After 1,000 native text-rendering cycles GDI object counts stayed 1 -> 1.
+
+## Design, layout and animation (0.3.0)
+
+You can combine drawing primitives and independently positioned controls in any
+order. The built-in row widgets remain available. Coordinates are integer client
+pixels; drawing order determines which element appears on top. This is a CPU
+software renderer, not a GPU scene graph. Large animated surfaces and many shadow
+layers cost work proportional to the pixels drawn; measure your target machine.
+
+### Appearance and free positioning
+
+```bit
+ui.Style colors = ui.light();
+do(colors >> radius(12) >> padding(14) >> accent(0xFF247C67));
+do(d >> style(colors));
+if d >> button_at("save", "Save document", 24, 80, 220, 44) { print("saved"); }
+bool enabled = d >> checkbox_at("enabled", "Enabled", true, 24, 140, 220, 32);
+dec gain = d >> slider_at("gain", 0.5, 0.0, 1.0, 24, 190, 220, 12);
+```
+
+`dark()` and `light()` return editable `Style` records. Fields: `background`,
+`hover`, `pressed`, `ink`, `accent`, `radius` and `padding`. `style` snapshots the
+record, so editing the original afterwards does not silently change the drawing.
+Radius is 0..16384, padding 0..256. The existing row button and labels also use
+selected style colors; positioned widgets expose the full style consistently.
+The original row checkbox/slider retain their legacy track decoration.
+
+Positioned controls use explicit stable IDs, separate from captions; captions can
+change or repeat. IDs share a per-frame namespace with row widget labels and must
+be nonempty and unique. State persists in Draw; `reset` clears checkbox/slider
+state. Buttons activate on release over the same rectangle where the press began;
+sliders retain drag capture outside their rectangle. Hit tests respect the origin
+and clip. Hit regions are rectangular even for rounded controls. `hovered(x,y,w,h)`
+lets you implement custom feedback. Overlapping controls are not event-routed: do
+not submit an obscured control, or gate it behind your own modal/interaction logic.
+Keyboard focus, editable text and assistive-technology integration are not added
+by this version.
+
+### Painting primitives
+
+| Method | Meaning |
+| --- | --- |
+| `rounded(x,y,w,h,r,color)` | Filled rounded rectangle; radius clamps to half the smaller dimension |
+| `border(x,y,w,h,r,thickness,color)` | Hollow rounded outline; does not erase its interior |
+| `gradient(x,y,w,h,first,last,vertical)` | Linear gradient, endpoints included; false means horizontal |
+| `shadow(x,y,w,h,r,spread,color)` | Layered soft shadow, spread 0..32; draw it before its panel |
+| `save` / `restore` | Push/pop origin, clip, opacity and font; at most 128 nested contexts |
+| `translate(x,y)` | Add an offset to subsequent drawing and widget hit tests |
+| `clip(x,y,w,h)` | Intersect with the current clip; cannot expand it |
+| `opacity(alpha)` | Multiply current opacity by alpha/255 (0..255) |
+
+New shape/layout dimensions are 0..32768, coordinates +/-1000000. Invalid values
+fail through `recover`. Zero dimensions draw nothing. Shapes have pixel edges;
+this release does not add vector path antialiasing. Shadow spread is a bounded
+layer approximation of outer rings, not a Gaussian blur; the interior is left for
+the panel to paint. Colors are `0xAARRGGBB`, stored as BGRA;
+alpha in the color is stored literally as before. Use `opacity`, not the color's
+alpha byte, to blend onto the existing opaque canvas. This does not make the OS
+window transparent. `mix_color(a,b,t)` interpolates all four channels, t in 0..1.
+
+```bit
+do(d >> save >> translate(40, 100) >> clip(0, 0, 300, 180) >> opacity(220));
+do(d >> shadow(8, 8, 260, 140, 16, 10, 0xFF000000));
+do(d >> rounded(8, 8, 260, 140, 16, 0xFF20352C));
+do(d >> border(8, 8, 260, 140, 16, 1, 0xFF57886D));
+do(d >> text(28, 28, "Your panel", 0xFFFFFFFF) >> restore);
+```
+
+Clipping and opacity apply to shapes, pixel fonts and Windows fonts alike. Native
+text uses a temporary coverage mask when clipping/blending is needed; restrict the
+clip to the text's panel to bound its cost. `save` is not automatic cleanup: pair
+it with `restore`, including your `recover` branch. Frame start (`begin` or
+`frame_input`) resets origin, clip, opacity and the context stack. Selected font,
+style, widget state and animations persist. `fill` also respects the current
+context: clear the whole canvas before entering a translated/clipped context.
+Draw fields are implementation state; use these methods rather than changing
+origins, clip bounds or internal maps directly. Synchronize shared Draw access.
+
+### Responsive rectangles
+
+`box(x,y,w,h)` constructs a `Box` with `x`, `y`, `width`, `height` fields.
+`area >> inset(padding)`, `area >> column(index,count,gap)` and
+`area >> row(index,count,gap)` return new boxes without changing the original.
+Splits distribute integer remainder pixels so the last edge exactly matches the
+container; count is 1..1024. Padding and gaps must fit.
+
+```bit
+ui.Box body = ui.box(0, 0, d >> width, d >> height) >> inset(24);
+ui.Box left = body >> column(0, 2, 20);
+ui.Box right = body >> column(1, 2, 20);
+do(d >> rounded(left >> x, left >> y, left >> width, left >> height, 12, 0xFF20352C));
+```
+
+Recompute rectangles after `begin` each frame so they follow a resized client area.
+For very small windows, switch to a compact layout instead of requesting negative
+sizes or gaps that do not fit. The package does not measure text or perform an
+automatic CSS/flex layout.
+
+### Interruptible animation
+
+```bit
+do(d >> motion("panel", 0.0)); # initializes once, not every frame
+# begin samples os >> clock once; use frame_time(ms) for headless/manual frames.
+dec progress = d >> animate("panel", 1.0, 400, "out");
+num offset = ((1.0 - progress) * 40.0) >> fixed(0) >> num;
+num alpha = (progress * 255.0) >> fixed(0) >> num;
+do(d >> save >> translate(0, offset) >> opacity(alpha));
+# ...panel drawing...
+do(d >> restore);
+```
+
+`animate(id,target,duration_ms,curve)` returns a dec. Curves are `linear`, `in`
+(cubic), `out` (cubic) and `smooth` (smoothstep). When the target changes, the new
+transition starts from the value reached at this frame, including an interrupted
+transition. No endpoint jump; velocity continuity is not promised. If the target
+is unchanged, duration/curve do not restart the transition. A new ID starts at its
+target unless seeded with `motion(id,initial)`. Duration 0 is immediate; range is
+0..86400000 ms. Values must be finite and in +/-1e15.
+
+`frame_time(ms)` requires nondecreasing nonnegative milliseconds. Manual/headless
+frames must advance it explicitly; `frame_input` alone does not sample a clock.
+Do not mix your artificial timeline with a live window's `begin` clock.
+`reduced_motion(true)` makes subsequently sampled transitions immediate and keeps
+them settled when motion is enabled again. Expose a setting in your app; OS motion
+preferences are not detected automatically. `easing(t,curve)` is also available
+separately. `forget_motion(id)` removes one transition; `clear_motion` removes all.
+There is a limit of 4096 retained motion IDs: reuse stable IDs, and forget dynamic
+ones when their content disappears. Animation IDs have their own namespace and
+are not widget IDs.
+
+### Runnable showcase
+
+The installed package includes `examples/design.bit` and `examples/scene.bit`.
+Build/run `examples/design.bit` from the package sources on Windows with Bit 0.1.3+.
+The scene demonstrates responsive cards, installed fonts, shadows, gradients,
+entrance animation, a retargeting meter, replay, an accent slider and a reduced
+motion switch. No browser, external UI framework or external drawing program is
+used. Rendering speed depends on canvas size, font masks and shadow layers.

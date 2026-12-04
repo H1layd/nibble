@@ -1,0 +1,29 @@
+use "../packages/ui/lib.bit" as ui;
+use "../packages/test/lib.bit" as test;
+fn native_context() {
+    ui.Draw d = ui.surface(120, 80);
+    do(d >> font("Arial", 24) >> fill(0xFF000000));
+    do(d >> save >> translate(10, 10) >> clip(0, 0, 30, 25) >> opacity(128));
+    do(d >> text(-4, -4, "Abg Привет", 0xFFFFFFFF));
+    num drawn = 0;
+    for y in 0:79 {
+        for x in 0:119 {
+            num value = d >> pixels >> read((y * 120 + x) * 4, "u32", "little");
+            if x < 10 or y < 10 or x >= 40 or y >= 35 { do(test.eq(value, 0xFF000000)); }
+            else {
+                num blue = value >> bit_and(255);
+                do(test.is_true(blue <= 128));
+                if blue > 0 { do(drawn >> ch(drawn + 1)); }
+            }
+        }
+    }
+    do(test.is_true(drawn > 20));
+    do(d >> restore);
+    do(test.eq(d >> paint_alpha, 255));
+    # The temporary mask is freed on a renderer error as well as success.
+    do(d >> save >> clip(0, 0, 16, 16) >> selected_font("bit-no-such-font-92741"));
+    do(test.fails(() -> ui.text(d, 0, 0, "x", 0xFFFFFFFF)));
+    do(d >> restore >> text(70, 40, "OK", 0xFFFFFFFF));
+    do(d >> release); return true;
+}
+host { do(test.add("native text respects nested clip, translation, opacity and errors", native_context)); do(test.run()); }
