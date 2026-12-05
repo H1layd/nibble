@@ -18,6 +18,10 @@ fn coverage(ui.Draw d) {
 fn families() {
     ui.Draw d = ui.surface(240, 100);
     do(d >> font("Arial", 20) >> fill(0) >> text(2, 2, "a", 0xFFFFFFFF));
+    do(test.eq(d >> measure(""),0));
+    do(test.is_true(d >> measure("WWW") > d >> measure("iii")));
+    do(test.is_true(d >> measure("Привет") > 0));
+    do(test.eq(d >> measure("a\nWWW"),d >> measure("WWW")));
     num lower = hash(d);
     do(d >> fill(0) >> text(2, 2, "A", 0xFFFFFFFF));
     do(test.ne(hash(d), lower));
@@ -40,6 +44,9 @@ fn validation() {
     do(d >> font("Arial", 18));
     do(test.fails(() -> ui.font(d, "bit-missing-font-92741", 18)));
     do(test.eq(d >> selected_font, "Arial"));
+    do(test.fails(() -> ui_text_width("x","bit-missing-font-92741",18)));
+    do(test.fails(() -> ui_text_width("x","Arial",5)));
+    do(test.fails(() -> ui_text_width("x","Arial",257)));
     do(test.fails(() -> ui.font(d, "Arial", 5)));
     do(test.fails(() -> ui.font(d, "Arial", 257)));
     do(d >> fill(0) >> text(-5, -5, "clipped", 0xFF80A0FF));
@@ -85,6 +92,8 @@ host {
         for i in 1:1000 {
             do(d >> font("Arial", 18) >> text(-3, -3, "Abg Привет", 0xFFFFFFFF));
             do(d >> font("Consolas", 24) >> text(10, 10, "abc ABC &", 0xFF80A0FF));
+            do(test.is_true(d >> measure("Привет & WWW") > 0));
+            recover { do(ui_text_width("x","bit-missing-font-92741",18)); } else { }
             recover { do(d >> font("bit-missing-font-92741", 18)); } else { }
         }
         print("FONT_DONE");

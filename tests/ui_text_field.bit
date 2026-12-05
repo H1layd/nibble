@@ -1,0 +1,52 @@
+use "../packages/ui/lib.bit" as ui;
+use "../packages/test/lib.bit" as test;
+fn start(ui.Draw d,string typed) { do(d >> frame_input(0,0,false,false,false) >> text_input(typed)); }
+fn shown(ui.Draw d) { return d >> text_field("name",""); }
+fn edit_unicode() {
+    ui.Draw d=ui.surface(400,200);
+    do(d >> frame_input(20,15,true,true,false) >> text_input("Жё"));
+    string retained=shown(d);do(test.eq(retained,"Жё"));do(test.is_true(d >> text_changed("name")));
+    do(start(d,""));do(d >> key_input(37,true,true));do(test.eq(shown(d),"Жё"));
+    do(start(d,""));do(d >> key_input(8,true,true));do(test.eq(shown(d),"ё"));
+    do(start(d,""));do(d >> key_input(46,true,true));do(test.eq(shown(d),""));do(test.eq(retained,"Жё"));
+    do(d >> set_text("name","абв"));do(start(d,"Ω"));do(d >> key_input(17,true,false) >> key_input(65,true,true));do(test.eq(shown(d),"Ω"));
+    do(d >> set_text("name","abcd"));do(start(d,""));do(d >> key_input(16,true,false) >> key_input(37,true,true));do(test.eq(shown(d),"abcd"));
+    do(start(d,"Ж"));do(test.eq(shown(d),"abcЖ"));
+    do(start(d,""));do(d >> key_input(36,true,true));do(shown(d));do(start(d,"X"));do(test.eq(shown(d),"XabcЖ"));
+    do(start(d,""));do(d >> key_input(35,true,true));do(shown(d));do(start(d,"!"));do(test.eq(shown(d),"XabcЖ!"));
+    do(d >> set_text("name","🙂Ж"));do(start(d,""));do(d >> key_input(37,true,true));do(shown(d));
+    do(start(d,""));do(d >> key_input(8,true,true));do(test.eq(shown(d),"Ж"));
+    do(d >> release);return true;
+}
+fn events() {
+    ui.Draw d=ui.surface(400,100);do(d >> focus_text("name"));do(start(d,"a"));do(test.eq(shown(d),"a"));
+    do(start(d,""));do(d >> key_input(13,true,true));do(shown(d));do(test.is_true(d >> text_submitted("name")));
+    do(start(d,""));do(shown(d));do(test.is_false(d >> text_submitted("name")));do(test.is_false(d >> text_changed("name")));
+    do(start(d,"ą"));do(d >> key_input(17,true,false) >> key_input(18,true,false) >> key_input(65,true,true));do(test.eq(shown(d),"aą"));
+    do(d >> frame_input(399,90,true,true,false) >> text_input("lost"));do(test.eq(shown(d),"aą"));do(test.eq(d >> focused,""));
+    do(d >> focus_text("name"));do(start(d,""));do(d >> key_input(27,true,true));do(shown(d));do(test.eq(d >> focused,""));
+    do(d >> release);return true;
+}
+fn limits_and_repeat() {
+    ui.Draw d=ui.surface(100,60);do(d >> focus_text("name") >> set_text("name","x" >> repeat(4096)));
+    do(start(d,"y"));do(test.eq(shown(d) >> sz,4096));do(test.is_true(d >> text_overflow));
+    do(start(d,"Ж"));do(d >> key_input(17,true,false) >> key_input(65,true,true));do(test.eq(shown(d),"Ж"));do(test.is_false(d >> text_overflow));
+    do(d >> set_text("name","abcd"));do(start(d,""));do(d >> frame_ms(0) >> key_input(8,true,true));do(test.eq(shown(d),"abc"));
+    do(start(d,""));do(d >> frame_ms(399) >> key_input(8,true,false));do(test.eq(shown(d),"abc"));
+    do(start(d,""));do(d >> frame_ms(400) >> key_input(8,true,false));do(test.eq(shown(d),"ab"));
+    do(start(d,""));do(d >> frame_ms(440) >> key_input(8,true,false));do(test.eq(shown(d),"a"));
+    do(d >> set_text("name","text" >> repeat(100)));do(start(d,""));do(shown(d));do(test.is_true((d >> inputs >> get("name")) >> scroll > 0));
+    do(d >> release);return true;
+}
+fn isolation() {
+    ui.Draw a=ui.surface(300,100),b=ui.surface(300,100);do(a >> focus_text("second"));do(start(a,"Ж"));
+    do(test.eq(a >> text_field("first",""),""));do(test.eq(a >> text_field("second",""),"Ж"));
+    do(start(b,""));do(test.eq(b >> text_field("second","other"),"other"));do(a >> release);do(b >> release);return true;
+}
+host {
+    do(test.add("UTF-8 editing and selection",()->edit_unicode()));
+    do(test.add("focus, submit and AltGr",()->events()));
+    do(test.add("limits, scrolling and key repeat",()->limits_and_repeat()));
+    do(test.add("widget and Draw isolation",()->isolation()));
+    do(test.run());
+}

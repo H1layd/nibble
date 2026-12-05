@@ -1,0 +1,18 @@
+use "../packages/ui/lib.bit" as ui;
+fn signal(string name,string value) { file f=name;do(f >> write(value)); }
+host {
+    ui.Draw d=ui.create("Bit text field",600,240);do(d >> font("Segoe UI",18));
+    do(signal("ready.flag","ready"));
+    while d >> alive {
+        do(d >> begin >> fill(0xFF18202A));
+        if d >> close_requested { do(d >> close);break; }
+        do(d >> label("Введите текст — кириллица работает"));
+        string value=d >> text_field("note","");
+        ui.Edit state=d >> inputs >> get("note");
+        do(signal("state.txt","{state >> caret}|{state >> anchor}|{d >> keyboard >> get('16',0)}|{value}"));
+        if d >> text_changed("note") { do(signal("value.txt",value)); }
+        if d >> text_submitted("note") { do(signal("submitted.txt",value)); }
+        do(d >> label("Enter — принять; Escape — снять фокус"));
+        do(d >> finish);do(term >> wait(10));
+    }
+}

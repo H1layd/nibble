@@ -1,10 +1,10 @@
-# ui 0.3.1
+# ui 0.4.0
 
 An immediate-mode software UI written in bit. Windows 10+ uses native `window`
 primitives and GDI; drawing and widget logic can also be tested without a window
 on macOS/Linux. No external program, COM or graphics SDK is needed.
 The default pixel font is built in; Windows font selection uses installed families.
-Requires Bit 0.1.3 or later for native font primitives.
+Requires Bit 0.1.8 or later for the typed-input stream and font measurement.
 
 ```bit
 use ui;
@@ -42,7 +42,7 @@ control. Surface dimensions are 0..32768; a real window needs positive dimension
 The original bitmap font contains uppercase Latin and Russian, digits and basic
 punctuation. Lowercase uses uppercase shapes. Unknown characters draw `?`;
 newline advances nine pixels. Glyphs are 5x7, six-pixel horizontal advance, no
-system font dependency or text input/IME support.
+system font dependency. Text input is provided by WindowFrame; IME composition is not exposed.
 
 With the default pixel font, widgets use a vertical layout: 12-pixel inset, 26-pixel controls, 32-pixel row
 advance (`label` advances 24). `label(text)` returns the drawing object;
@@ -261,3 +261,58 @@ provided rectangle; use a height of at least 28 for a practical mouse target.
 The showcase keeps its header font stable between frames and hides the lower
 card subtitle when the client height is below 560, rather than drawing it
 outside its card. Compact mode remains available below 720x540.
+
+
+## Text field (0.4.0)
+
+Requires Bit **0.1.8**. A field uses a stable, unique ID; its initial string is
+read only on first appearance. The package keeps value, cursor, selection,
+scroll position and keyboard repeat inside Draw. Returned strings are owned
+snapshots and survive later edits. Use `examples/input.bit` for a complete app.
+
+```bit
+do(d >> font("Segoe UI", 18)); # real lowercase/Cyrillic, not pixel-font shapes
+# Inside begin/finish:
+string name = d >> text_field("name", "");
+if d >> text_changed("name") { print(name); }
+if d >> text_submitted("name") { print("Accepted: {name}"); }
+```
+
+| Method | Behavior |
+|---|---|
+| `text_field(id, initial)` | draw one line and return its current string |
+| `text_changed(id)` | true after a user edit in this frame |
+| `text_submitted(id)` | true after Enter in the focused field this frame |
+| `set_text(id, value)` | replace/reset the field, put cursor at end |
+| `focus_text(id)` | programmatically focus the given field |
+| `text_overflow` | native input queue overflow or field capacity reached this frame |
+| `measure(text)` | width in pixels with current font; multiline returns widest line |
+
+Click to focus/place the cursor; drag or Shift+click selects. Left/Right,
+Home/End, Shift navigation, Ctrl+A, Backspace and Delete work. Held editing keys
+repeat after 400 ms, at most once per 40 ms frame interval. Ctrl+Alt does not
+trigger Ctrl+A, allowing AltGr input. Enter submits, Escape and Tab remove focus;
+clicking outside also removes focus. Tab does not yet cycle through fields.
+The caret blinks; the horizontal viewport follows it, with text/selection clipped
+to the field. No need to manage cursor or selection in application code.
+
+The limit is **4096 Unicode code points**, not bytes. Extra user input is ignored
+and sets `text_overflow`; replacing selected text still works at the limit.
+Oversized initial/set_text strings fail through recover. These programmatic
+strings strip CR/LF and replace tabs with spaces. Incoming Enter submits and Tab
+removes focus instead of inserting a character. A window queues at most 256
+scalars per poll; check overflow if losing text is unacceptable.
+
+This is a **single-line** LTR field. Editing addresses Unicode code points;
+combining sequences and emoji clusters may be split. No clipboard, undo, word
+navigation, bidirectional caret layout, IME composition, multiline wrapping or
+vertical scrolling yet. Native fonts are Windows-only. The built-in pixel font
+works headlessly on all systems but has the limited glyph shapes described above.
+`reset` also clears fields and focus. To test without a window, call
+`frame_input(...) >> text_input(typed) >> key_input(code, held, pressed)` before
+rendering widgets; `frame_input` resets typed/key/overflow and change/submit flags.
+
+Regression: `tests/ui_text_field.bit` covers Unicode, alias lifetime, selection,
+focus, AltGr, repeat and limits. `tools/test_ui_package.py --compiler /path/bitc
+--windows-host dtwin` installs the package offline and exercises the real field
+with Windows messages, including a captured Cyrillic window.

@@ -1,0 +1,13 @@
+use "../lib.bit" as ui;
+host {
+    ui.Draw d=ui.create("Bit text field",600,240);do(d >> font("Segoe UI",18));
+    while d >> alive {
+        do(d >> begin >> fill(0xFF18202A));
+        if d >> close_requested { do(d >> close);break; }
+        do(d >> label("Введите текст — кириллица работает"));
+        string value=d >> text_field("note","");
+        if d >> text_submitted("note") { print(value); }
+        do(d >> label("Enter — принять; Escape — снять фокус"));
+        do(d >> finish);do(term >> wait(10));
+    }
+}

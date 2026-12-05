@@ -10,6 +10,8 @@ u.GetDC.argtypes=[w.HWND];u.GetDC.restype=w.HDC
 u.ReleaseDC.argtypes=[w.HWND,w.HDC]
 u.PrintWindow.argtypes=[w.HWND,w.HDC,w.UINT];u.PrintWindow.restype=w.BOOL
 u.PostMessageW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM]
+u.SetForegroundWindow.argtypes=[w.HWND];u.SetForegroundWindow.restype=w.BOOL
+u.BringWindowToTop.argtypes=[w.HWND];u.BringWindowToTop.restype=w.BOOL
 u.ClientToScreen.argtypes=[w.HWND,c.POINTER(w.POINT)];u.ClientToScreen.restype=w.BOOL
 u.SetCursorPos.argtypes=[c.c_int,c.c_int];u.SetCursorPos.restype=w.BOOL
 u.GetCursorPos.argtypes=[c.POINTER(w.POINT)];u.GetCursorPos.restype=w.BOOL
@@ -68,7 +70,7 @@ try:
     if pid.value==p.pid and u.IsWindowVisible(hwnd):found.append(hwnd)
     return True
    u.EnumWindows(enum,0);assert found
-   h=found[0];image=capture(h)
+   h=found[0];u.BringWindowToTop(h);u.SetForegroundWindow(h);time.sleep(.2);image=capture(h)
    saved_cursor=w.POINT();assert u.GetCursorPos(c.byref(saved_cursor))
    def move(x,y):
     point=w.POINT(x,y);assert u.ClientToScreen(h,c.byref(point))

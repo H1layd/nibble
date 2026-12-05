@@ -36,6 +36,14 @@ fn light() { return Style(0xFFE7EBF0, 0xFFD8E1ED, 0xFFADC9ED, 0xFF172335, 0xFF21
 fn _paint_states() { mas values = (PaintState); return values; }
 fn _motions() { map values = (Motion); return values; }
 
+record Edit:
+    string value;
+    num caret; num anchor; num scroll;
+    bool changed; bool submitted;
+    num repeat_key; num next_repeat;
+fn _edit_map() { map values = (Edit); return values; }
+fn _key_map() { map values = (num); return values; }
+
 record Draw:
     mb(window) handle;
     bytes pixels;
@@ -64,6 +72,7 @@ record Draw:
     map(Motion) motions;
     num frame_ms;
     bool reduce_motion;
+    map(Edit) inputs; map(num) keyboard; string typed; string focused; bool input_overflow;
 
 fn _bool_map() { map values = (bool); return values; }
 fn _dec_map() { map values = (dec); return values; }
@@ -73,7 +82,7 @@ fn surface(num width, num height) {
         do(term >> fail("ui: dimensions must be in 0..32768"));
     }
     return Draw(none, mem >> take(width * height * 4), width, height, false,
-        0, 0, false, false, false, false, 12, "", _bool_map(), _dec_map(), _bool_map(), "pixel", 7, 7, 0, 0, 0, 0, width, height, 255, _paint_states(), dark(), _motions(), 0, false);
+        0, 0, false, false, false, false, 12, "", _bool_map(), _dec_map(), _bool_map(), "pixel", 7, 7, 0, 0, 0, 0, width, height, 255, _paint_states(), dark(), _motions(), 0, false, _edit_map(), _key_map(), "", "", false);
 }
 fn _live(Draw d) {
     if d >> closed { do(term >> fail("ui: drawing surface is closed")); }
@@ -341,7 +350,8 @@ fn text(Draw d, num x, num y, string value, num color) {
 fn frame_input(Draw d, num x, num y, bool held, bool pressed, bool released) {
     do(_live(d));
     do(d >> mouse_x(x) >> mouse_y(y) >> left(held) >> pressed(pressed) >> released(released));
-    do(d >> cursor(12) >> seen(_bool_map()));
+    do(d >> cursor(12) >> seen(_bool_map()) >> typed("") >> keyboard(_key_map()) >> input_overflow(false));
+    for edit in d >> inputs >> values { do(edit >> changed(false) >> submitted(false)); }
     do(_paint_reset(d));
     if not held and not released { do(d >> active("")); }
     return d;
@@ -422,7 +432,7 @@ fn slider(Draw d, string name, dec initial, dec minimum, dec maximum) {
 }
 # State persists by label. Use a distinct label for each widget in a frame.
 fn reset(Draw d) {
-    do(d >> checks(_bool_map()) >> sliders(_dec_map()) >> active("")); return d;
+    do(d >> checks(_bool_map()) >> sliders(_dec_map()) >> active("") >> inputs(_edit_map()) >> focused("")); return d;
 }
 fn release(Draw d) {
     if not (d >> closed) { do(d >> pixels >> free); do(d >> closed(true)); }
@@ -452,6 +462,9 @@ fn begin(all d) {
     }
     do(frame_input(d, f >> mouse_x, f >> mouse_y, f >> left, f >> left_pressed, f >> left_released));
     do(d >> requested(f >> close_requested) >> frame_ms(os >> clock));
+    do(text_input(d, f >> text));do(d >> input_overflow(f >> text_overflow));
+    mas codes = (8, 9, 13, 16, 17, 18, 27, 35, 36, 37, 39, 46, 65);
+    for code in codes { do(key_input(d, code, (d >> handle >> get) >> key(code), (d >> handle >> get) >> key_pressed(code))); }
     return d;
 }
 fn close_requested(Draw d) { return d >> requested; }
@@ -831,3 +844,135 @@ fn rounded_gradient(Draw d, num x, num y, num width, num height, num radius, num
     }
     return d;
 }
+
+# Immutable per-frame text/key snapshots also support headless testing.
+fn text_input(Draw d, string typed) { do(_live(d));do(d >> typed(typed));return d; }
+fn key_input(Draw d, num code, bool held, bool pressed) {
+    do(_live(d));if code < 0 or code > 255 { do(term >> fail("ui: key code must be in 0..255")); }
+    num flags = 0;if held { do(flags >> ch(1)); } if pressed { do(flags >> ch(flags + 2)); }
+    do(d >> keyboard >> set("{code}",flags));return d;
+}
+fn _key(Draw d, num code, num mask) { return ((d >> keyboard >> get("{code}",0)) >> bit_and(mask)) != 0; }
+fn _prefix(string value, num count) { if count <= 0 { return ""; } return value >> get(0:count-1); }
+fn _suffix(string value, num start) { if start >= value >> sz { return ""; } return value >> get(start:(value >> sz)-1); }
+fn measure(Draw d, string value) {
+    do(_live(d));if d >> selected_font != "pixel" { return ui_text_width(value,d >> selected_font,d >> font_pixels); }
+    num width=0, maximum=0, advance=(6*(d >> font_pixels)+6)/7;
+    for i in 0:(value >> sz)-1 { if value >> get(i) == "\n" { if width > maximum { do(maximum >> ch(width)); } do(width >> ch(0)); } else { do(width >> ch(width+advance)); } }
+    if width > maximum { do(maximum >> ch(width)); }return maximum;
+}
+fn _single_line(string value) { return value >> replace("\r", "") >> replace("\n", "") >> replace("\t", " "); }
+fn _edit_replace(Edit edit, string replacement) {
+    num left=edit >> caret, right=edit >> anchor;if left > right { num swap=left;do(left >> ch(right));do(right >> ch(swap)); }
+    string value=edit >> value;
+    string next_value=_prefix(value,left)+replacement+_suffix(value,right);
+    num caret=left+(replacement >> sz);
+    do(edit >> value(next_value) >> caret(caret) >> anchor(caret));if next_value != value { do(edit >> changed(true)); }
+}
+fn _repeat_key(Draw d, Edit edit, num code) {
+    num now=d >> frame_ms;
+    if _key(d,code,2) { do(edit >> repeat_key(code) >> next_repeat(now+400));return true; }
+    if _key(d,code,1) {
+        if edit >> repeat_key != code { do(edit >> repeat_key(code) >> next_repeat(now+400));return false; }
+        if now >= edit >> next_repeat { do(edit >> next_repeat(now+40));return true; }
+    } else { if edit >> repeat_key == code { do(edit >> repeat_key(0)); } }
+    return false;
+}
+fn _edit_position(Draw d, string value, num x) {
+    num low=0, high=value >> sz;
+    while low < high {
+        num middle=(low+high)/2;
+        if measure(d,_prefix(value,middle)) < x { do(low >> ch(middle+1)); } else { do(high >> ch(middle)); }
+    }
+    if low > 0 {
+        num right=measure(d,_prefix(value,low)), left=measure(d,_prefix(value,low-1));
+        if x-left < right-x { return low-1; }
+    }return low;
+}
+fn text_field(Draw d, string id, string initial) {
+    num y=_row(d,id), width=(d >> width)-24;if width < 0 { do(width >> ch(0)); }
+    if not (d >> inputs >> has(id)) {
+        string value=_single_line(initial);if value >> sz > 4096 { do(term >> fail("ui: text field limit is 4096 Unicode characters")); }
+        do(d >> inputs >> set(id,Edit(value,value >> sz,value >> sz,0,false,false,0,0)));
+    }
+    Edit edit=d >> inputs >> get(id);
+    bool hot=_inside(d,12,y,width,_row_height(d));
+    if d >> pressed {
+        if hot {
+            do(d >> focused(id) >> active(id));
+            num target=_edit_position(d,edit >> value,(d >> mouse_x)-(d >> origin_x)-20+(edit >> scroll));
+            do(edit >> caret(target));if not _key(d,16,1) { do(edit >> anchor(target)); }
+        } else { if d >> focused == id { do(d >> focused("")); } }
+    }
+    bool focused=d >> focused == id;
+    if focused and d >> left and d >> active == id {
+        do(edit >> caret(_edit_position(d,edit >> value,(d >> mouse_x)-(d >> origin_x)-20+(edit >> scroll))));
+    }
+    if d >> released and d >> active == id { do(d >> active("")); }
+    if focused {
+        if _key(d,17,1) and not _key(d,18,1) and _key(d,65,2) { do(edit >> anchor(0) >> caret((edit >> value) >> sz)); }
+        mas navigation=(37,39,36,35);
+        for code in navigation {
+            if _repeat_key(d,edit,code) {
+                num target=edit >> caret, anchor=edit >> anchor, length=(edit >> value) >> sz;
+                if code == 36 { do(target >> ch(0)); }
+                else if code == 35 { do(target >> ch(length)); }
+                else if code == 37 {
+                    if not _key(d,16,1) and target != anchor { if anchor < target { do(target >> ch(anchor)); } }
+                    else { if target > 0 { do(target >> ch(target-1)); } }
+                } else {
+                    if not _key(d,16,1) and target != anchor { if anchor > target { do(target >> ch(anchor)); } }
+                    else { if target < length { do(target >> ch(target+1)); } }
+                }
+                do(edit >> caret(target));if not _key(d,16,1) { do(edit >> anchor(target)); }
+            }
+        }
+        if _repeat_key(d,edit,8) {
+            if edit >> caret == edit >> anchor { if edit >> caret > 0 { do(edit >> anchor((edit >> caret)-1)); } }
+            do(_edit_replace(edit,""));
+        }
+        if _repeat_key(d,edit,46) {
+            if edit >> caret == edit >> anchor { if edit >> caret < (edit >> value) >> sz { do(edit >> anchor((edit >> caret)+1)); } }
+            do(_edit_replace(edit,""));
+        }
+        if _key(d,13,2) { do(edit >> submitted(true)); }
+        string typed=d >> typed;
+        for i in 0:(typed >> sz)-1 {
+            string ch=typed >> get(i);
+            if ch == "\n" or ch == "\r" { do(edit >> submitted(true)); }
+            else if ch == "\t" { do(d >> focused("")); break; }
+            else if ch >> code >= 32 and ch >> code != 127 {
+                num selected=(edit >> caret)-(edit >> anchor);if selected < 0 { do(selected >> ch(0-selected)); }
+                if (edit >> value >> sz)-selected < 4096 { do(_edit_replace(edit,ch)); }
+                else { do(d >> input_overflow(true)); }
+            }
+        }
+        if _key(d,27,2) or _key(d,9,2) { do(d >> focused("")); }
+    }
+    do(focused >> ch(d >> focused == id));
+    do(rounded(d,12,y,width,_row_height(d),d >> appearance >> radius,d >> appearance >> background));
+    num visible=width-16;if visible < 1 { do(visible >> ch(1)); }
+    num caret_x=measure(d,_prefix(edit >> value,edit >> caret));
+    num scroll=edit >> scroll;if caret_x < scroll { do(scroll >> ch(caret_x)); }
+    if caret_x-scroll >= visible { do(scroll >> ch(caret_x-visible+1)); }if scroll < 0 { do(scroll >> ch(0)); }do(edit >> scroll(scroll));
+    do(save(d));do(clip(d,20,y,visible,_row_height(d)));
+    if focused and edit >> caret != edit >> anchor {
+        num anchor_x=measure(d,_prefix(edit >> value,edit >> anchor));num left=caret_x, right=anchor_x;
+        if left > right { num swap=left;do(left >> ch(right));do(right >> ch(swap)); }
+        do(left >> ch(left-scroll));do(right >> ch(right-scroll));
+        if left < 0 { do(left >> ch(0)); }if right > visible { do(right >> ch(visible)); }
+        if right > left { do(rect(d,20+left,_text_y(d,y),right-left,d >> letter_height,d >> appearance >> pressed)); }
+    }
+    do(text(d,20-scroll,_text_y(d,y),edit >> value,d >> appearance >> ink));
+    if d >> focused == id and ((d >> frame_ms)/500)%2 == 0 { do(rect(d,20+caret_x-scroll,_text_y(d,y),1,d >> letter_height,d >> appearance >> accent)); }
+    do(restore(d));return edit >> value;
+}
+fn text_changed(Draw d,string id) { if not (d >> inputs >> has(id)) { return false; }return (d >> inputs >> get(id)) >> changed; }
+fn text_submitted(Draw d,string id) { if not (d >> inputs >> has(id)) { return false; }return (d >> inputs >> get(id)) >> submitted; }
+fn text_overflow(Draw d) { return d >> input_overflow; }
+fn set_text(Draw d,string id,string value) {
+    do(_live(d));do(value >> ch(_single_line(value)));if value >> sz > 4096 { do(term >> fail("ui: text field limit is 4096 Unicode characters")); }
+    do(d >> inputs >> set(id,Edit(value,value >> sz,value >> sz,0,false,false,0,0)));return d;
+}
+
+fn focus_text(Draw d,string id) { do(_live(d));do(d >> focused(id));return d; }

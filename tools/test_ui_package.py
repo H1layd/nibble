@@ -68,6 +68,14 @@ def main():
             output=run([binary],cwd=project,env=env)
             assert 'прошло 5, упало 0' in output,output
             print('offline ui contexts/styles/layout/animation passed '+str(target),flush=True)
+        input_source=project/'text_field.bit'
+        input_source.write_text((ROOT/'tests/ui_text_field.bit').read_text(encoding='utf-8').replace('use "../packages/ui/lib.bit" as ui;','use ui;').replace('use "../packages/test/lib.bit" as test;','use test;'),encoding='utf-8')
+        for target in flags:
+            binary=work/('text-field.exe' if os.name=='nt' else 'text-field')
+            run([compiler,'build',input_source,*target,'-o',binary],cwd=project,env=env)
+            result=run([binary],cwd=project,env=env)
+            assert 'прошло 4, упало 0' in result,result
+            print('offline ui: UTF-8 input/editing/selection/focus/repeat passed '+str(target),flush=True)
         for file in ['lib.bit','README.md','README.ru.md','bit.pkg']:
             paths=list((work/'cache/nibble/ui').rglob(file));assert len(paths)==1,file
             assert paths[0].read_bytes()==(origin/'packages/ui'/file).read_bytes(),file
@@ -100,12 +108,15 @@ def main():
             (project/name).write_text((installed/'examples'/name).read_text().replace('use "../lib.bit" as ui;','use ui;'),encoding='utf-8')
         run([compiler,'build',design_native,'--os','windows','-o',args.artifacts/'design-native.exe'],cwd=project,env=env)
         run([compiler,'build',project/'design.bit','--os','windows','-o',args.artifacts/'design-demo.exe'],cwd=project,env=env)
+        text_window=project/'text-window.bit'
+        text_window.write_text((ROOT/'tests/ui_text_window.bit').read_text(encoding='utf-8').replace('use "../packages/ui/lib.bit" as ui;','use ui;'),encoding='utf-8')
+        run([compiler,'build',text_window,'--os','windows','-o',args.artifacts/'text-field.exe'],cwd=project,env=env)
         if not args.windows_host:return
         opts=['-o','BatchMode=yes','-o','ConnectTimeout=10'];host=args.windows_host
         remote='bit-ui-'+uuid.uuid4().hex[:12];task='BitUI-'+remote[7:]
         run(['ssh',*opts,host,'mkdir '+remote])
         try:
-            run(['scp','-q',*opts,font_binary,ROOT/'tests/ui/font_resources.py',args.artifacts/'fonts-demo.exe',ROOT/'tests/ui/font_demo.py',binary,design_binary,args.artifacts/'design-native.exe',args.artifacts/'design-demo.exe',ROOT/'tests/ui/design_demo.py',ROOT/'tests/ui/interactive.py',ROOT/'tests/ui/start.ps1',host+':'+remote+'/'])
+            run(['scp','-q',*opts,args.artifacts/'text-field.exe',ROOT/'tests/ui/text_input.py',font_binary,ROOT/'tests/ui/font_resources.py',args.artifacts/'fonts-demo.exe',ROOT/'tests/ui/font_demo.py',binary,design_binary,args.artifacts/'design-native.exe',args.artifacts/'design-demo.exe',ROOT/'tests/ui/design_demo.py',ROOT/'tests/ui/interactive.py',ROOT/'tests/ui/start.ps1',host+':'+remote+'/'])
             print(run(['ssh',*opts,host,f'cd {remote} && design-tests.exe && design-native.exe']),flush=True)
             run(['ssh',*opts,host,f'cd {remote} && python -X utf8 font_resources.py fonts.exe'])
             run(['ssh',*opts,host,f'powershell -NoProfile -ExecutionPolicy Bypass -File {remote}\\start.ps1 -TaskName {task}'])
@@ -139,6 +150,17 @@ def main():
             run(['scp','-q',*opts,host+':'+remote+'/*.*',args.artifacts])
             if status!='OK':raise AssertionError((args.artifacts/'design-error.txt').read_text())
             print('native design demo: animation changed pixels; closed successfully',flush=True)
+            run(['ssh',*opts,host,f'powershell -NoProfile -ExecutionPolicy Bypass -File {remote}\\start.ps1 -TaskName {task} -ScriptName text_input.py'])
+            until=time.monotonic()+120
+            while time.monotonic()<until:
+                status=run(['ssh',*opts,host,f"python -c \"from pathlib import Path; p=Path.home()/'{remote}'; print('OK' if (p/'text-input-result.json').exists() else 'FAIL' if (p/'text-input-error.txt').exists() else 'WAIT')\""]).strip()
+                if status!='WAIT':break
+                time.sleep(1)
+            else:raise TimeoutError('text input desktop test')
+            run(['scp','-q',*opts,host+':'+remote+'/*.*',args.artifacts])
+            if status!='OK':raise AssertionError((args.artifacts/'text-input-error.txt').read_text())
+            print('native text field: Cyrillic, cursor, selection, editing and Enter passed',flush=True)
+
 
 
         finally:

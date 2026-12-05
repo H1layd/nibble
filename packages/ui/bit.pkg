@@ -1,6 +1,6 @@
 name ui
-version 0.3.1
+version 0.4.0
 entry lib.bit
-files lib.bit README.md README.ru.md examples/design.bit examples/scene.bit
+files lib.bit README.md README.ru.md examples/design.bit examples/scene.bit examples/input.bit
 license Apache-2.0
-released 2026-12-04
+released 2026-12-05
