@@ -1,0 +1,21 @@
+use "../lib.bit" as dx11;
+num hook = 0;
+num drawn = 0;
+fn attach(num swap_chain, num frame_address) {
+    num token = dx11.install(swap_chain, frame_address);
+    if token > 0 { do(hook >> ch(token)); }
+    return token;
+}
+fn frame(num width, num height, num index, num milliseconds) {
+    do(drawn >> ch(index));
+    do(dx11.rect(20, 20, 180, 60, 0xCC80D6AF));
+    do(dx11.rounded(20, 100, 180, 60, 12, 0xFFFFB270));
+    do(dx11.circle(240, 60, 30, 0xFF80BFFF));
+    do(dx11.clip(300, 20, 20, 20));
+    do(dx11.rect(300, 20, 60, 60, 0xFFFFB270));
+    do(dx11.clip(0, 0, width, height));
+}
+fn detach() { return dx11.uninstall(hook); }
+fn status() { return dx11.status(hook); }
+fn count() { return drawn; }
+fn outside() { return dx11.rect(0, 0, 10, 10, 0xFFFFFFFF); }

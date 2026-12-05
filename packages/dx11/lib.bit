@@ -1,0 +1,20 @@
+# Windows DLL only, Bit 0.1.5+. No dependency on ui.
+# install receives the host's swap-chain pointer and the address of an exported
+# Windows-ABI frame(width,height,index,milliseconds) function in this DLL.
+# Positive result = hook token; negative result = HRESULT. Zero = operation OK.
+fn install(all swap_chain, num callback) { return _dx11_install(swap_chain, callback); }
+fn uninstall(all dx11_handle) { return _dx11_uninstall(dx11_handle); }
+fn status(all dx11_handle) { return _dx11_status(dx11_handle); }
+fn rect(all x, num y, num width, num height, num color) {
+    return _dx11_round(x, y, width, height, color, 0);
+}
+fn rounded(all x, num y, num width, num height, num radius, num color) {
+    return _dx11_round(x, y, width, height, color, radius);
+}
+fn circle(all x, num y, num radius, num color) {
+    if radius < 0 or radius > 16384 or x < -10000000 or x > 10000000 or y < -10000000 or y > 10000000 {
+        return -2147024809;
+    }
+    return _dx11_round(x - radius, y - radius, radius * 2, radius * 2, color, radius);
+}
+fn clip(all x, num y, num width, num height) { return _dx11_clip(x, y, width, height); }
