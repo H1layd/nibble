@@ -1,8 +1,8 @@
-# dx11 0.1.0
+# dx11 0.1.1
 
 Direct3D 11 shapes inside a host application's `IDXGISwapChain::Present`.
 This package is independent of `ui`. Build it into a Windows x64 DLL with Bit
-0.1.5 or newer. The host loads the DLL and supplies its own swap chain and the
+0.1.6 or newer. The host loads the DLL and supplies its own swap chain and the
 address of the DLL's exported frame callback. There is no remote loader.
 
 ```sh
@@ -49,7 +49,7 @@ Stale tokens return `E_HANDLE`. Test-only presents (`DXGI_PRESENT_TEST`) do not
 invoke the callback. A present on another thread forwards to the host without
 rendering the overlay.
 
-Before detaching, the host must stop and join **all** concurrent Present callers.
+Before detaching, the host must stop and join **all** concurrent callers of DLL exports and Present.
 Call detach on the installing thread, outside the callback, then unload the DLL.
 Keep the swap chain and callback alive until detachment. Do not unload an attached
 DLL or call Present, detach, or throw a Bit runtime failure from the callback.
@@ -83,3 +83,18 @@ host. Checks cover GPU pixel values, alpha, rounded corners, clipping, restorati
 of non-default host pipeline state, resize, wrong-thread calls, invalid pointers,
 repeated attach/detach and 100 DLL load/unload cycles with stable resource counts.
 Desktop screenshots use actual screen capture, not a CPU rendering fallback.
+
+## Changes in 0.1.1
+
+Invalid circles now latch errors in `status`, including the first error of a frame.
+Valid circles whose bounding box lies below the coordinate minimum are empty
+successful draws; color and callback/thread checks still apply. The 0.1.0 index
+entry remains unchanged. Bit 0.1.6 also validates the canonical IDXGISwapChain
+interface before calling its methods: another COM interface returns E_NOINTERFACE.
+Pass the actual base swap-chain pointer; QueryInterface for that IID must return
+the same address. This does not make arbitrary non-COM pointers safe.
+
+The shipped `tests/edge_cases.bit` fixture exercises 14 boundary scenarios and
+repeated attachments. Use Bit-lang's `tools/test_dx11.py --stress` with `--host`
+(and optionally `--hardware`, `--rgba`, `--flip`). Flip-discard tests use desktop
+pixels because discarded buffers cannot provide valid post-Present GPU readback.

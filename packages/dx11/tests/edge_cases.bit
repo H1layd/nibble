@@ -1,0 +1,61 @@
+use "../lib.bit" as dx11;
+num hook = 0;
+num drawn = 0;
+num choice = 0;
+num observed = 0;
+fn attach(num swap_chain, num frame_address) {
+    num token = dx11.install(swap_chain, frame_address);
+    if token > 0 { do(hook >> ch(token)); }
+    return token;
+}
+fn frame(num width, num height, num index, num milliseconds) {
+    do(drawn >> ch(index));
+    if choice == 1 { do(observed >> ch(dx11.circle(10, 10, -1, 0xFFFFFFFF))); return; }
+    if choice == 2 { do(observed >> ch(dx11.circle(-10000000, 10, 1, 0xFFFFFFFF))); return; }
+    if choice == 3 {
+        num result = 0;
+        for i in 0:4096 { do(result >> ch(dx11.rect(0, 0, 1, 1, 0))); }
+        do(observed >> ch(result)); return;
+    }
+    if choice == 4 {
+        num result = 0;
+        for i in 0:5000 { do(result >> ch(dx11.rect(0, 0, 0, 0, 0))); }
+        do(observed >> ch(result)); return;
+    }
+    if choice == 5 { do(observed >> ch(dx11.circle(9223372036854775807, 0, 9223372036854775807, 0))); return; }
+    if choice == 6 {
+        do(observed >> ch(dx11.circle(0, 0, -1, 0)));
+        for i in 0:4096 { do(dx11.rect(0, 0, 1, 1, 0)); }
+        return;
+    }
+    if choice == 7 { do(observed >> ch(dx11.circle(0, -10000000, 1, 0xFFFFFFFF))); return; }
+
+    if choice == 8 { do(observed >> ch(dx11.circle(10, 10, 2, 0x100000000))); return; }
+    if choice == 9 { do(observed >> ch(dx11.rect(0, 0, 32769, 1, 0))); return; }
+    if choice == 10 { do(observed >> ch(dx11.clip(0, 0, -1, 10))); return; }
+    if choice == 11 {
+        do(dx11.clip(-100, -100, 1, 1));
+        do(observed >> ch(dx11.rect(0, 0, 32768, 32768, 0xFFFFFFFF)));
+        return;
+    }
+    if choice == 12 {
+        num result = 0;
+        for i in 0:4095 { do(result >> ch(dx11.rect(0, 0, 1, 1, 0))); }
+        do(observed >> ch(result)); return;
+    }
+    if choice == 13 { do(observed >> ch(dx11.rect(0, 0, 0, 0, -1))); return; }
+    if choice == 14 { do(observed >> ch(dx11.circle(-10000000, -10000000, 16384, -1))); return; }
+    do(dx11.rect(20, 20, 180, 60, 0xCC80D6AF));
+    do(dx11.rounded(20, 100, 180, 60, 12, 0xFFFFB270));
+    do(dx11.circle(240, 60, 30, 0xFF80BFFF));
+    do(dx11.clip(300, 20, 20, 20));
+    do(dx11.rect(300, 20, 60, 60, 0xFFFFB270));
+    do(dx11.clip(0, 0, width, height));
+}
+fn detach() { return dx11.uninstall(hook); }
+fn status() { return dx11.status(hook); }
+fn count() { return drawn; }
+fn outside() { return dx11.rect(0, 0, 10, 10, 0xFFFFFFFF); }
+fn scenario(num value) { do(choice >> ch(value)); return 0; }
+fn observation() { return observed; }
+fn drop(num token) { return dx11.uninstall(token); }

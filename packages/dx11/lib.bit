@@ -1,4 +1,4 @@
-# Windows DLL only, Bit 0.1.5+. No dependency on ui.
+# Windows DLL only, Bit 0.1.6+. No dependency on ui.
 # install receives the host's swap-chain pointer and the address of an exported
 # Windows-ABI frame(width,height,index,milliseconds) function in this DLL.
 # Positive result = hook token; negative result = HRESULT. Zero = operation OK.
@@ -13,7 +13,15 @@ fn rounded(all x, num y, num width, num height, num radius, num color) {
 }
 fn circle(all x, num y, num radius, num color) {
     if radius < 0 or radius > 16384 or x < -10000000 or x > 10000000 or y < -10000000 or y > 10000000 {
-        return -2147024809;
+        # Native validation records the error and checks callback/thread lifetime.
+        # Do this before arithmetic on potentially unbounded user arguments.
+        return _dx11_round(0, 0, -1, 0, 0, 0);
+    }
+    # With a valid centre, a bounding box below the native coordinate minimum
+    # is wholly outside every supported viewport. Preserve validation/lifetime
+    # checks through an empty native draw rather than reject that valid circle.
+    if x < radius - 10000000 or y < radius - 10000000 {
+        return _dx11_round(0, 0, 0, 0, color, 0);
     }
     return _dx11_round(x - radius, y - radius, radius * 2, radius * 2, color, radius);
 }
