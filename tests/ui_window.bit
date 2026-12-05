@@ -17,7 +17,7 @@ host {
         if amount >= 0.95 { do(signal("level.flag", "high")); }
         do(d >> finish);
         if not ready { do(signal("ready.flag", "ready")); do(ready >> ch(true)); }
-        if d >> pressed { do(signal("pressed.flag", "pressed")); }
+        if d >> pressed { do(signal("pressed.flag", "{d >> mouse_x},{d >> mouse_y}")); }
         do(term >> wait(10));
     }
     print("immediate-mode window, button, checkbox, slider and close passed");

@@ -4,6 +4,11 @@ import json, os, struct, subprocess, time, zlib, traceback
 from pathlib import Path
 root=Path(__file__).parent
 u=c.WinDLL('user32',use_last_error=True); g=c.WinDLL('gdi32',use_last_error=True)
+# Match the Bit window's per-monitor-v2 coordinates before moving the real cursor.
+u.SetProcessDpiAwarenessContext.argtypes=[c.c_void_p]
+u.SetProcessDpiAwarenessContext.restype=w.BOOL
+u.SetProcessDpiAwarenessContext(c.c_void_p(-4))
+
 u.GetWindowThreadProcessId.argtypes=[w.HWND,c.POINTER(w.DWORD)];u.GetWindowThreadProcessId.restype=w.DWORD
 u.GetClientRect.argtypes=[w.HWND,c.POINTER(w.RECT)];u.GetClientRect.restype=w.BOOL
 u.GetDC.argtypes=[w.HWND];u.GetDC.restype=w.HDC
@@ -51,8 +56,7 @@ def wait(name,expected=None):
   try:
    text=path.read_text(encoding='utf-8')
    if text:
-    if expected is not None:assert text==expected,(name,text)
-    return text
+    if expected is None or text==expected:return text
   except (FileNotFoundError,PermissionError):pass
   time.sleep(.05)
  raise TimeoutError(name)
@@ -80,7 +84,7 @@ try:
    def down(x,y):
     (root/'pressed.flag').unlink(missing_ok=True)
     move(x,y)
-    u.PostMessageW(h,0x201,1,(y<<16)|x);wait('pressed.flag')
+    u.PostMessageW(h,0x201,1,(y<<16)|x);wait('pressed.flag',str(x)+','+str(y))
    down(20,45)
    u.PostMessageW(h,0x202,0,(45<<16)|20);wait('saved.flag','saved')
    down(20,80)
