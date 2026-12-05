@@ -29,6 +29,7 @@ host { print(strx.shout("hi")); }
 | `web` | HTTP server helpers |
 | `proxy` | Proxy helpers |
 | `ui` | Immediate-mode raster interface, native window on Windows |
+| `sysops` | Host inventory, service entries, remote console, update sync and upload helpers |
 
 Package API guides live in `packages/<name>/README.md` and `README.ru.md` where available.
 New package versions become installable from the public index only after their source
