@@ -1,0 +1,33 @@
+use "../lib.bit" as dx11;
+num hook = 0;
+num drawn = 0;
+num small_font = 0;
+num large_font = 0;
+fn attach(num swap_chain, num frame_address) {
+    num token = dx11.install(swap_chain, frame_address);
+    if token > 0 {
+        do(hook >> ch(token));
+        do(small_font >> ch(dx11.font("Segoe UI", 20)));
+        do(large_font >> ch(dx11.font("Consolas", 30)));
+        if small_font < 0 or large_font < 0 { do(dx11.uninstall(hook)); return -2147467259; }
+    }
+    return token;
+}
+fn frame(num width, num height, num index, num milliseconds) {
+    do(drawn >> ch(index));
+    do(dx11.rect(20, 20, 180, 60, 0xCC80D6AF));
+    do(dx11.rounded(20, 100, 180, 60, 12, 0xFFFFB270));
+    do(dx11.circle(240, 60, 30, 0xFF80BFFF));
+    do(dx11.clip(300, 20, 20, 20));
+    do(dx11.rect(300, 20, 60, 60, 0xFFFFB270));
+    do(dx11.clip(0, 0, width, height));
+    do(dx11.text(20, 190, "Привет, мир! — Bit + DX11", 0xFFEAF2FF, small_font));
+    do(dx11.text(20, 230, "Consolas 30 · Кириллица", 0xFFFFB270, large_font));
+    do(dx11.text(20, 280, "Две строки\nРазмер и ширина измеряются", 0xCC80D6AF, small_font));
+    do(dx11.number(520, 350, index, 0xFFEAF2FF, small_font));
+    do(dx11.rect(20, 350, dx11.text_width("Привет, мир! — Bit + DX11", small_font), 2, 0xFF80BFFF));
+}
+fn detach() { return dx11.uninstall(hook); }
+fn status() { return dx11.status(hook); }
+fn count() { return drawn; }
+fn outside() { return dx11.rect(0, 0, 10, 10, 0xFFFFFFFF); }

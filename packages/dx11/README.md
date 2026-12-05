@@ -1,8 +1,8 @@
-# dx11 0.1.1
+# dx11 0.2.0
 
 Direct3D 11 shapes inside a host application's `IDXGISwapChain::Present`.
 This package is independent of `ui`. Build it into a Windows x64 DLL with Bit
-0.1.6 or newer. The host loads the DLL and supplies its own swap chain and the
+0.1.7 or newer. The host loads the DLL and supplies its own swap chain and the
 address of the DLL's exported frame callback. There is no remote loader.
 
 ```sh
@@ -70,7 +70,7 @@ embedded DXBC shaders. No shader compiler, assembler or linker runs during Bit
 builds or in the application. Shader regeneration and the independent C test host
 are developer maintenance tools only.
 
-This first release hooks `Present`, not `Present1`. It has no text, textures,
+This first release hooks `Present`, not `Present1`. It has no general image textures,
 batching, HDR, multisampling, remote injection, discovery of other processes,
 or automatic unload. Active host GPU queries spanning the callback are not
 isolated by context-state restoration. Each shape currently issues one Draw.
@@ -98,3 +98,56 @@ The shipped `tests/edge_cases.bit` fixture exercises 14 boundary scenarios and
 repeated attachments. Use Bit-lang's `tools/test_dx11.py --stress` with `--host`
 (and optionally `--hardware`, `--rgba`, `--flip`). Flip-discard tests use desktop
 pixels because discarded buffers cannot provide valid post-Present GPU readback.
+
+## Text and fonts (0.2.0)
+
+Create installed Windows fonts after `install`, once, on the owning render thread:
+
+```bit
+num font = dx11.font("Segoe UI", 20);
+# Inside frame:
+do(dx11.text(20, 190, "Привет, мир!", 0xFFEAF2FF, font));
+do(dx11.number(20, 230, index, 0xFF80BFFF, font));
+num width = dx11.text_width("Привет, мир!", font);
+num height = dx11.text_height("two\nlines", font);
+num line = dx11.font_height(font);
+# When replacing a font:
+do(dx11.font_free(font));
+```
+
+`font(family,size)` returns a positive resource token or negative HRESULT.
+Size is an integer pixel em size in 6..256; actual line height depends on the
+font and is returned by `font_height`. Missing/invalid families are rejected
+rather than silently substituted. Installed family names are case insensitive.
+At most 32 fonts may be live; free unused fonts. Uninstall frees all fonts and
+cached text automatically. Stale tokens fail, and font tokens belong to one DLL
+load. Font creation, measurement and freeing are allowed outside a frame on
+the owner thread; drawing requires the frame callback.
+
+`text(x,y,caption,color,font)` renders at the upper-left position in client pixels.
+UTF-8, Cyrillic, newlines, tabs, ampersands and straight-alpha color are supported.
+Coordinates, alpha and scissor follow shapes. Empty text is a successful no-op.
+`text_width(caption,font)` returns layout width; `text_height` returns layout height
+including line spacing. Empty strings measure 0×0. Negative results are HRESULTs.
+`number(x,y,value,color,font)` and `number_width(value,font)` support changing
+signed 64-bit integers, including both extrema, without constructing a Bit string.
+
+In the current DLL target, captions/family names are immutable string literals
+or borrowed internal parameters. Public DLL exports still use the scalar ABI;
+managed string locals, returned strings, interpolation and mutable strings remain
+unsupported. Numbers can be dynamic. See [examples/text.bit](examples/text.bit).
+
+GDI rasterizes grayscale masks offscreen; DX11 draws cached R8 textures, never
+GDI text directly on the host window. Text preserves the host's pipeline state.
+Each visible nonempty label uses one Draw. The LRU cache holds at most 64 labels
+and 16 MiB of logical masks/UTF-8/UTF-16 data; driver allocations and temporary
+GDI rasterization memory are additional. Input is limited to 16 KiB UTF-8 per
+label; layout to 4096×4096 and at most 4 Mi pixels. Color emoji, font-file loading,
+font styles/rotation, shaping beyond Windows DrawText behavior and glyph batching
+are not provided. Fonts and masks are released on error, explicit font free, or
+detach as appropriate. Shaders are embedded, with no runtime shader compiler.
+
+The `--text` mode of Bit-lang's `tools/test_dx11.py` installs this package offline
+and runs `tests/text.bit`: Cyrillic, two families/sizes, line/space metrics, integer
+extrema, empty/invalid/oversized text, font limits/stale tokens, clipping, alpha,
+LRU eviction, shader restoration, resize and 100 actual DLL load/unload cycles.

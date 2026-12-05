@@ -1,4 +1,4 @@
-# Windows DLL only, Bit 0.1.6+. No dependency on ui.
+# Windows DLL only, Bit 0.1.7+. No dependency on ui.
 # install receives the host's swap-chain pointer and the address of an exported
 # Windows-ABI frame(width,height,index,milliseconds) function in this DLL.
 # Positive result = hook token; negative result = HRESULT. Zero = operation OK.
@@ -26,3 +26,17 @@ fn circle(all x, num y, num radius, num color) {
     return _dx11_round(x - radius, y - radius, radius * 2, radius * 2, color, radius);
 }
 fn clip(all x, num y, num width, num height) { return _dx11_clip(x, y, width, height); }
+
+# Font size is the requested pixel em size. Measure the actual line height.
+fn font(all family, num size) { return _dx11_font(family, size); }
+fn font_free(all font_handle) { return _dx11_font_free(font_handle); }
+fn font_height(all font_handle) { return _dx11_font_height(font_handle); }
+fn text(all x, num y, all caption, num color, num font_handle) {
+    return _dx11_text(x, y, caption, color, font_handle);
+}
+fn text_width(all caption, num font_handle) { return _dx11_text_width(caption, font_handle); }
+fn text_height(all caption, num font_handle) { return _dx11_text_height(caption, font_handle); }
+fn number(all x, num y, num value, num color, num font_handle) {
+    return _dx11_number(x, y, value, color, font_handle);
+}
+fn number_width(all value, num font_handle) { return _dx11_number_width(value, font_handle); }
