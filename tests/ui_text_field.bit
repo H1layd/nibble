@@ -43,10 +43,17 @@ fn isolation() {
     do(test.eq(a >> text_field("first",""),""));do(test.eq(a >> text_field("second",""),"Ж"));
     do(start(b,""));do(test.eq(b >> text_field("second","other"),"other"));do(a >> release);do(b >> release);return true;
 }
+fn scroll_input() {
+    ui.Draw d=ui.surface(300,100);
+    do(start(d,""));do(d >> wheel_input(240) >> key_input(33,true,true) >> key_input(34,false,true));
+    do(test.eq(d >> wheel,240));do(test.is_true(d >> key_down(33)));do(test.is_true(d >> key_pressed(33)));do(test.is_true(d >> key_pressed(34)));do(test.is_false(d >> key_down(34)));
+    do(start(d,""));do(test.eq(d >> wheel,0));do(test.is_false(d >> key_pressed(33)));do(d >> release);return true;
+}
 host {
     do(test.add("UTF-8 editing and selection",()->edit_unicode()));
     do(test.add("focus, submit and AltGr",()->events()));
     do(test.add("limits, scrolling and key repeat",()->limits_and_repeat()));
     do(test.add("widget and Draw isolation",()->isolation()));
+    do(test.add("wheel and page-key snapshots",()->scroll_input()));
     do(test.run());
 }

@@ -1,7 +1,7 @@
 # use ui;
 # host {
 #     ui.Draw d = ui.create("Bit UI", 640, 480);
-#     do(d >> font("Segoe UI", 18));
+#     do(d >> font("sans", 18));
 #     while d >> alive {
 #         do(d >> begin >> fill(0xFF18202A));
 #         if d >> close_requested { do(d >> close); break; }
@@ -72,7 +72,7 @@ record Draw:
     map(Motion) motions;
     num frame_ms;
     bool reduce_motion;
-    map(Edit) inputs; map(num) keyboard; string typed; string focused; bool input_overflow;
+    map(Edit) inputs; map(num) keyboard; string typed; string focused; bool input_overflow; num wheel;
 
 fn _bool_map() { map values = (bool); return values; }
 fn _dec_map() { map values = (dec); return values; }
@@ -82,7 +82,7 @@ fn surface(num width, num height) {
         do(term >> fail("ui: dimensions must be in 0..32768"));
     }
     return Draw(none, mem >> take(width * height * 4), width, height, false,
-        0, 0, false, false, false, false, 12, "", _bool_map(), _dec_map(), _bool_map(), "pixel", 7, 7, 0, 0, 0, 0, width, height, 255, _paint_states(), dark(), _motions(), 0, false, _edit_map(), _key_map(), "", "", false);
+        0, 0, false, false, false, false, 12, "", _bool_map(), _dec_map(), _bool_map(), "pixel", 7, 7, 0, 0, 0, 0, width, height, 255, _paint_states(), dark(), _motions(), 0, false, _edit_map(), _key_map(), "", "", false, 0);
 }
 fn _live(Draw d) {
     if d >> closed { do(term >> fail("ui: drawing surface is closed")); }
@@ -305,9 +305,6 @@ fn _init_font() {
 fn font(Draw d, string family, num size) {
     do(_live(d));
     if size < 6 or size > 256 { do(term >> fail("ui: font size must be in 6..256 pixels")); }
-    if family == "sans" { do(family >> ch("Segoe UI")); }
-    else if family == "mono" { do(family >> ch("Consolas")); }
-    else if family == "serif" { do(family >> ch("Times New Roman")); }
     num height = size;
     if family != "pixel" { do(height >> ch(ui_font_height(family, size))); }
     do(d >> selected_font(family) >> font_pixels(size) >> letter_height(height));
@@ -350,7 +347,7 @@ fn text(Draw d, num x, num y, string value, num color) {
 fn frame_input(Draw d, num x, num y, bool held, bool pressed, bool released) {
     do(_live(d));
     do(d >> mouse_x(x) >> mouse_y(y) >> left(held) >> pressed(pressed) >> released(released));
-    do(d >> cursor(12) >> seen(_bool_map()) >> typed("") >> keyboard(_key_map()) >> input_overflow(false));
+    do(d >> cursor(12) >> seen(_bool_map()) >> typed("") >> keyboard(_key_map()) >> input_overflow(false) >> wheel(0));
     for edit in d >> inputs >> values { do(edit >> changed(false) >> submitted(false)); }
     do(_paint_reset(d));
     if not held and not released { do(d >> active("")); }
@@ -462,9 +459,12 @@ fn begin(all d) {
     }
     do(frame_input(d, f >> mouse_x, f >> mouse_y, f >> left, f >> left_pressed, f >> left_released));
     do(d >> requested(f >> close_requested) >> frame_ms(os >> clock));
-    do(text_input(d, f >> text));do(d >> input_overflow(f >> text_overflow));
-    mas codes = (8, 9, 13, 16, 17, 18, 27, 35, 36, 37, 39, 46, 65);
-    for code in codes { do(key_input(d, code, (d >> handle >> get) >> key(code), (d >> handle >> get) >> key_pressed(code))); }
+    do(text_input(d, f >> text));do(d >> input_overflow(f >> text_overflow) >> wheel(f >> wheel));
+    window input_window=d >> handle >> get;
+    for code in 0:255 {
+        bool held=input_window >> key(code), pressed=input_window >> key_pressed(code);
+        if held or pressed { do(key_input(d,code,held,pressed)); }
+    }
     return d;
 }
 fn close_requested(Draw d) { return d >> requested; }
@@ -976,3 +976,8 @@ fn set_text(Draw d,string id,string value) {
 }
 
 fn focus_text(Draw d,string id) { do(_live(d));do(d >> focused(id));return d; }
+
+# Wheel snapshot: positive is up, 120 units per wheel notch. Reset each frame.
+fn wheel_input(Draw d, num delta) { do(_live(d));do(d >> wheel(delta));return d; }
+fn key_down(Draw d,num code) { do(_live(d));if code<0 or code>255 { do(term >> fail("ui: key code must be in 0..255")); }return _key(d,code,1); }
+fn key_pressed(Draw d,num code) { do(_live(d));if code<0 or code>255 { do(term >> fail("ui: key code must be in 0..255")); }return _key(d,code,2); }

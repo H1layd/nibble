@@ -1,7 +1,7 @@
 use "../packages/ui/lib.bit" as ui;
 fn signal(string name,string value) { file f=name;do(f >> write(value)); }
 host {
-    ui.Draw d=ui.create("Bit text field",600,240);do(d >> font("Segoe UI",18));
+    ui.Draw d=ui.create("Bit automated UI test - please do not type",600,240);do(d >> font("Segoe UI",18));
     do(signal("ready.flag","ready"));
     while d >> alive {
         do(d >> begin >> fill(0xFF18202A));

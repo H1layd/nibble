@@ -1,6 +1,6 @@
 use "../lib.bit" as ui;
 host {
-    ui.Draw d=ui.create("Bit text field",600,240);do(d >> font("Segoe UI",18));
+    ui.Draw d=ui.create("Bit text field",600,240);do(d >> font("sans",18));
     while d >> alive {
         do(d >> begin >> fill(0xFF18202A));
         if d >> close_requested { do(d >> close);break; }

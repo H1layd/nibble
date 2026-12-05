@@ -1,0 +1,21 @@
+use "../lib.bit" as ui;
+host {
+    ui.Draw d=ui.create("Bit UI — scroll",640,480);do(d >> font("sans",18));
+    num offset=0;
+    while d >> alive {
+        do(d >> begin >> fill(0xFF18202A));
+        if d >> close_requested {do(d >> close);break;}
+        do(offset >> ch(offset-(d >> wheel)/4));
+        if d >> key_pressed(33) {do(offset >> ch(offset-300));}
+        if d >> key_pressed(34) {do(offset >> ch(offset+300));}
+        num maximum=50+99*26+(d >> letter_height)-((d >> height)-12);if maximum<0 {do(maximum >> ch(0));}
+        if offset<0 {do(offset >> ch(0));}if offset>maximum {do(offset >> ch(maximum));}
+        do(d >> label("Колесо или PgUp/PgDn — прокрутка ({offset})"));
+        if (d >> width)>=24 and (d >> height)>=74 {
+        do(d >> save >> clip(12,50,(d >> width)-24,(d >> height)-62) >> translate(0,0-offset));
+        for i in 1:100 {do(d >> text(20,50+(i-1)*26,"Строка {i}: Привет, macOS и Windows!",0xFFE7EBF0));}
+        do(d >> restore);
+        }
+        do(d >> finish);do(term >> wait(10));
+    }
+}

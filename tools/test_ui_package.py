@@ -74,12 +74,18 @@ def main():
             binary=work/('text-field.exe' if os.name=='nt' else 'text-field')
             run([compiler,'build',input_source,*target,'-o',binary],cwd=project,env=env)
             result=run([binary],cwd=project,env=env)
-            assert 'прошло 4, упало 0' in result,result
+            assert 'прошло 5, упало 0' in result,result
             print('offline ui: UTF-8 input/editing/selection/focus/repeat passed '+str(target),flush=True)
         for file in ['lib.bit','README.md','README.ru.md','bit.pkg']:
             paths=list((work/'cache/nibble/ui').rglob(file));assert len(paths)==1,file
             assert paths[0].read_bytes()==(origin/'packages/ui'/file).read_bytes(),file
         assert (project/'bit.lock').read_bytes()==locked
+        if platform.system()!='Linux':
+            installed_ui=next((work/'cache/nibble/ui').rglob('lib.bit')).parent
+            for name in ['input.bit','scroll.bit']:
+                for target in flags:
+                    run([compiler,'build',installed_ui/'examples'/name,*target,'-o',work/('example.exe' if os.name=='nt' else 'example')],cwd=project,env=env)
+            print('installed ui examples: text input and wheel/page scrolling built',flush=True)
         if args.surface_only:
             assert not args.windows_host, '--surface-only cannot be combined with --windows-host'
             return

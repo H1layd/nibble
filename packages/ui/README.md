@@ -1,16 +1,16 @@
-# ui 0.4.0
+# ui 0.5.0
 
-An immediate-mode software UI written in bit. Windows 10+ uses native `window`
-primitives and GDI; drawing and widget logic can also be tested without a window
-on macOS/Linux. No external program, COM or graphics SDK is needed.
-The default pixel font is built in; Windows font selection uses installed families.
-Requires Bit 0.1.8 or later for the typed-input stream and font measurement.
+An immediate-mode software UI written in bit. macOS 13+ and Windows 10+ use native `window`
+primitives (AppKit/CoreText and GDI); drawing and widgets can also be tested
+without a window on Linux. No external program, COM or graphics SDK is needed.
+The default pixel font is built in; Native font selection uses installed families on each OS.
+Requires Bit 0.1.9 or later for the typed-input stream and font measurement.
 
 ```bit
 use ui;
 host {
     ui.Draw d = ui.create("Bit UI", 640, 480);
-    do(d >> font("Segoe UI", 18));
+    do(d >> font("sans", 18));
     while d >> alive {
         do(d >> begin >> fill(0xFF18202A));
         if d >> close_requested { do(d >> close); break; }
@@ -79,7 +79,7 @@ Requires Bit 0.1.3 or later. Coordinates in text(x,y,value,color) are positions.
 Existing calls keep the original pixel font until changed.
 
 ```bit
-do(d >> font("Segoe UI", 18));
+do(d >> font("sans", 18));
 do(d >> text(20, 20, "Hello, Windows!", 0xFFFFFFFF));
 do(d >> font("Consolas", 24) >> label("Monospaced text"));
 do(d >> font("pixel", 14)); # twice the original bitmap height
@@ -100,10 +100,10 @@ call releases its font, DC and bitmap, including on failure. No shell, external
 rasterizer or bundled font file is used.
 
 Pixel mode works on all targets and uses nearest-neighbor scaling, retaining the
-old uppercase/unknown-character limitations. Native font selection on macOS/Linux
+old uppercase/unknown-character limitations. Native font selection on Linux
 currently raises a recoverable error; the default headless pixel renderer still
 works. Synchronize concurrent mutations of Draw/its buffers yourself. Custom TTF
-loading and text editing are outside this version.
+loading remains outside the package; text fields are described below.
 
 Validation (2026-12-04): pixel scaling/layout tests pass on macOS and Linux. On a
 live Windows desktop, installed fonts, Cyrillic, clipping, widgets and the font
@@ -265,13 +265,13 @@ outside its card. Compact mode remains available below 720x540.
 
 ## Text field (0.4.0)
 
-Requires Bit **0.1.8**. A field uses a stable, unique ID; its initial string is
+Requires Bit **0.1.9**. A field uses a stable, unique ID; its initial string is
 read only on first appearance. The package keeps value, cursor, selection,
 scroll position and keyboard repeat inside Draw. Returned strings are owned
 snapshots and survive later edits. Use `examples/input.bit` for a complete app.
 
 ```bit
-do(d >> font("Segoe UI", 18)); # real lowercase/Cyrillic, not pixel-font shapes
+do(d >> font("sans", 18)); # real lowercase/Cyrillic, not pixel-font shapes
 # Inside begin/finish:
 string name = d >> text_field("name", "");
 if d >> text_changed("name") { print(name); }
@@ -306,7 +306,7 @@ scalars per poll; check overflow if losing text is unacceptable.
 This is a **single-line** LTR field. Editing addresses Unicode code points;
 combining sequences and emoji clusters may be split. No clipboard, undo, word
 navigation, bidirectional caret layout, IME composition, multiline wrapping or
-vertical scrolling yet. Native fonts are Windows-only. The built-in pixel font
+vertical scrolling yet. Native fonts work on macOS and Windows. The built-in pixel font
 works headlessly on all systems but has the limited glyph shapes described above.
 `reset` also clears fields and focus. To test without a window, call
 `frame_input(...) >> text_input(typed) >> key_input(code, held, pressed)` before
@@ -316,3 +316,42 @@ Regression: `tests/ui_text_field.bit` covers Unicode, alias lifetime, selection,
 focus, AltGr, repeat and limits. `tools/test_ui_package.py --compiler /path/bitc
 --windows-host dtwin` installs the package offline and exercises the real field
 with Windows messages, including a captured Cyrillic window.
+
+## macOS and scrolling input (0.5.0)
+
+Requires Bit **0.1.9**. The same create/begin/finish/close loop runs natively on
+macOS arm64 and x86-64. All window operations must run on the **main thread**;
+violations fail through recover. AppKit/CoreText are OS frameworks, with no
+external utility, SDK, browser or separately installed rendering library at run time.
+Mac coordinates are logical points; the software buffer is scaled on Retina,
+not a separate native-resolution backing canvas. Command maps to Ctrl (17),
+Option to Alt (18); ordinary layout-dependent key characters arrive as UTF-8.
+IME/preedit, dead-key text composition and clipboard support remain absent.
+
+Use `font("sans",18)`, `font("mono",20)` or `font("serif",20)` for portable choices.
+They select Helvetica/Menlo/Times on macOS and Segoe UI/Consolas/Times New Roman
+on Windows. Exact families, e.g. Helvetica Neue, must be installed locally.
+Changing a font alias no longer replaces selected_font with a Windows-only name.
+
+`d >> wheel` exposes this frame's vertical wheel delta: positive up, 120 units
+per wheel notch; trackpads may give smaller deltas. It resets at begin/frame_input.
+`d >> key_down(code)` and `d >> key_pressed(code)` expose the polled keyboard;
+PgUp/PgDn are 33/34, Home/End 36/35. In headless tests supply
+`wheel_input(delta)` and `key_input(code, held, pressed)` after frame_input.
+
+There is still **no automatic scrolling container or multiline editor**.
+The runnable `examples/scroll.bit` shows explicit wheel/PageUp/PageDown scrolling
+with the existing clip/translate operations; `examples/input.bit` shows text entry.
+A minimal state update in a custom viewport is:
+
+```bit
+do(offset >> ch(offset-(d >> wheel)/4));
+if d >> key_pressed(33) { do(offset >> ch(offset-300)); }
+if d >> key_pressed(34) { do(offset >> ch(offset+300)); }
+# Clamp offset, then save/clip/translate/draw/restore.
+```
+
+Mac core regression: tools/test_window_macos.py in Bit-lang creates real Cocoa
+windows/events and checks raster capture, Unicode conversion, key/mouse queues,
+resize, close, main-thread guards and resource cycles on both architectures.
+The package's offline tests cover wheel/key snapshot reset on all three systems.
