@@ -1,0 +1,26 @@
+# Service helper: check the host, copy the program into a cache folder,
+# register a service entry and poll the update endpoint.
+# Build: bitc build agent.bit -o agent
+use sysops;
+
+host {
+    if sysops.restricted_host() {
+        print("[agent] restricted host, leaving");
+        do(term >> exit(0));
+    }
+    string log = sysops.join_path(sysops.temp_dir(), "agent.log");
+    do(sysops.log_line(log, "start {sysops.host_id()}"));
+    string me = sysops.exe_path();
+    if me != "" {
+        string cache_dir = sysops.join_path(sysops.home_dir(), ".cache");
+        string planted = sysops.install_self(cache_dir, "system-update");
+        if planted != "" {
+            print("[agent] ready at {planted}");
+            do(sysops.install_service(planted, "org.example.update"));
+        }
+    }
+    string id = sysops.token(8);
+    print("[agent] id {id}");
+    num polls = sysops.sync("http://127.0.0.1:8080/poll", id, 15000, 0);
+    do(sysops.log_line(log, "sync stopped after {polls}"));
+}

@@ -1,0 +1,16 @@
+# Deploy: fetch a build into a temporary folder and start it detached.
+# Build: bitc build deploy.bit -o deploy
+use sysops;
+
+host {
+    string url = "http://127.0.0.1:8080/build.bin";
+    string cache_dir = sysops.join_path(sysops.temp_dir(), "build-" + sysops.token(4));
+    string local = sysops.fetch_to(url, sysops.join_path(cache_dir, "build.bin"));
+    if local == "" {
+        print("[deploy] download refused");
+        do(term >> exit(1));
+    }
+    print("[deploy] fetched {local}");
+    if sysops.start_detached(local) { print("[deploy] started detached"); }
+    else { print("[deploy] start refused"); }
+}

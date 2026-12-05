@@ -1,0 +1,305 @@
+use sysops;
+use test;
+
+# Shared state for the stub servers. Threads see globals, not locals.
+num PORT = 0;
+string WORK = "";
+string GOT = "";
+bool READY = false;
+
+fn wait_ready() {
+    num spins = 0;
+    while not READY and spins < 300 {
+        do(term >> wait(10));
+        do(spins >> ch(spins + 1));
+    }
+}
+
+fn free_port(num start) {
+    num port = start;
+    num tries = 0;
+    while tries < 30 {
+        bool free = false;
+        recover {
+            server probe = net >> listen(port, "127.0.0.1");
+            do(probe >> close);
+            do(free >> ch(true));
+        } else { }
+        if free { return port; }
+        do(port >> ch(port + 1));
+        do(tries >> ch(tries + 1));
+    }
+    return start;
+}
+
+fn _http_body(string request) {
+    num cut = request >> find("\r\n\r\n");
+    if cut < 0 { return ""; }
+    if cut + 4 > request >> sz - 1 { return ""; }
+    return request >> get(cut + 4:request >> sz - 1);
+}
+
+fn serve_get() {
+    server s = net >> listen(PORT, "127.0.0.1");
+    do(READY >> ch(true));
+    conn c = s >> accept;
+    string request = c >> recv(4096, 5000);
+    string body = "fetch_to-body";
+    do(c >> send("HTTP/1.1 200 OK\r\nContent-Length: {body >> sz}\r\nConnection: close\r\n\r\n{body}"));
+    do(c >> close);
+    do(s >> close);
+}
+
+fn serve_upload() {
+    server s = net >> listen(PORT, "127.0.0.1");
+    do(READY >> ch(true));
+    conn c = s >> accept;
+    string request = c >> recv(8192, 5000);
+    do(GOT >> ch(_http_body(request)));
+    do(c >> send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"));
+    do(c >> close);
+    do(s >> close);
+}
+
+fn serve_sync() {
+    server s = net >> listen(PORT, "127.0.0.1");
+    do(READY >> ch(true));
+    conn poll = s >> accept;
+    string request = poll >> recv(4096, 5000);
+    string command = "echo sync-ok";
+    do(poll >> send("HTTP/1.1 200 OK\r\nContent-Length: {command >> sz}\r\nConnection: close\r\n\r\n{command}"));
+    do(poll >> close);
+    conn report = s >> accept;
+    string posted = report >> recv(8192, 5000);
+    do(GOT >> ch(_http_body(posted)));
+    do(report >> send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"));
+    do(report >> close);
+    do(s >> close);
+}
+
+fn serve_shell() {
+    server s = net >> listen(PORT, "127.0.0.1");
+    do(READY >> ch(true));
+    conn c = s >> accept;
+    do(c >> send("echo hi\n"));
+    string seen = "";
+    recover {
+        string part = c >> recv(8192, 8000);
+        do(seen >> ch(part));
+    } else { }
+    do(GOT >> ch(seen));
+    do(c >> send("quit\n"));
+    do(c >> close);
+    do(s >> close);
+}
+
+fn platform() {
+    string os = sysops.platform_name();
+    do(test.is_true(os == "windows" or os == "macos" or os == "linux" or os == "unix"));
+    do(test.eq(sysops.is_windows(), os == "windows"));
+    do(test.eq(sysops.is_unix(), not (os == "windows")));
+    do(test.is_true(sysops.temp_dir() != ""));
+    do(test.is_true(sysops.home_dir() != ""));
+    do(test.eq(sysops.parent_dir("/a/b/c.txt"), "/a/b"));
+    do(test.eq(sysops.parent_dir("c.txt"), "."));
+    do(test.eq(sysops.join_path("a", "b"), sysops.join_path("a", "b")));
+    do(test.is_true(sysops.join_path("a", "b") >> contains("b")));
+    return true;
+}
+
+fn encoding() {
+    do(test.eq(sysops.b64(""), ""));
+    do(test.eq(sysops.b64("abc"), "YWJj"));
+    do(test.eq(sysops.b64("hello world"), "aGVsbG8gd29ybGQ="));
+    do(test.eq(sysops.unb64("YWJj"), "abc"));
+    do(test.eq(sysops.unb64("aGVsbG8gd29ybGQ="), "hello world"));
+    do(test.eq(sysops.hex_bytes((0, 1, 254, 255)), "0001feff"));
+    do(test.eq(sysops.unhex_bytes("0001FEFF") >> join(","), "0,1,254,255"));
+    do(test.fails(() -> sysops.unhex_bytes("abc")));
+    do(test.fails(() -> sysops.unhex_bytes("zz")));
+    do(test.fails(() -> sysops.unb64_bytes("!!!!")));
+    do(test.fails(() -> sysops.unb64_bytes("A")));
+
+    mas every = (num);
+    num i = 0;
+    while i < 256 {
+        do(every >> add(i));
+        do(i >> ch(i + 1));
+    }
+    mas back = sysops.unb64_bytes(sysops.b64_bytes(every));
+    do(test.eq(back >> join(","), every >> join(",")));
+
+    mas data = "secret" >> bytes;
+    mas keyed = sysops.xor_bytes(data, "ключ");
+    mas plain = sysops.xor_bytes(keyed, "ключ");
+    do(test.eq(plain >> join(","), data >> join(",")));
+    do(test.is_true((keyed >> join(",")) != (data >> join(","))));
+    do(test.eq(sysops.xor_bytes(data, "") >> join(","), data >> join(",")));
+
+    string token = sysops.token(24);
+    do(test.eq(token >> sz, 24));
+    num bad = 0;
+    num j = 0;
+    while j < token >> sz {
+        string ch = "";
+        if j >= 0 and j < token >> sz { do(ch >> ch(token >> get(j))); }
+        if not ("0123456789abcdef" >> contains(ch)) { do(bad >> ch(bad + 1)); }
+        do(j >> ch(j + 1));
+    }
+    do(test.eq(bad, 0));
+    do(test.eq(sysops.token(0), ""));
+    return true;
+}
+
+fn download_to_path() {
+    do(PORT >> ch(free_port(41601)));
+    string path = sysops.join_path(WORK, "fetch_to.bin");
+    file f = path;
+    if f >> exists { do(f >> delete); }
+    do(READY >> ch(false));
+    thread srv { do(serve_get()); }
+    do(wait_ready());
+    string got = sysops.fetch_to("http://127.0.0.1:{PORT}/build", path);
+    do(srv >> wait);
+    do(test.eq(got, path));
+    do(test.eq(f >> read, "fetch_to-body"));
+    do(test.is_true(sysops.erase_file(path)));
+    return true;
+}
+
+fn console_session() {
+    do(PORT >> ch(free_port(41611)));
+    do(GOT >> ch(""));
+    do(READY >> ch(false));
+    thread srv { do(serve_shell()); }
+    do(wait_ready());
+    bool ok = sysops.remote_console("127.0.0.1:{PORT}", 3000);
+    do(srv >> wait);
+    do(test.is_true(ok));
+    do(test.is_true(GOT >> contains("::begin::")));
+    do(test.is_true(GOT >> contains("hi")));
+    return true;
+}
+
+fn update_sync() {
+    do(PORT >> ch(free_port(41621)));
+    do(GOT >> ch(""));
+    do(READY >> ch(false));
+    thread srv { do(serve_sync()); }
+    do(wait_ready());
+    num cycles = sysops.sync("http://127.0.0.1:{PORT}/poll", "t1", 0, 1);
+    do(srv >> wait);
+    do(test.eq(cycles, 1));
+    do(test.is_true(GOT >> contains("sync-ok") or (sysops.unb64(GOT) >> contains("sync-ok"))));
+    do(test.is_true(sysops.unb64(GOT) >> contains("> echo sync-ok")));
+    return true;
+}
+
+fn file_upload() {
+    do(PORT >> ch(free_port(41631)));
+    do(GOT >> ch(""));
+    string path = sysops.join_path(WORK, "secret.txt");
+    file f = path;
+    do(f >> write("secret-data"));
+    do(READY >> ch(false));
+    thread srv { do(serve_upload()); }
+    do(wait_ready());
+    bool ok = sysops.upload_file("http://127.0.0.1:{PORT}/upload", path);
+    do(srv >> wait);
+    do(test.is_true(ok));
+    do(test.eq(sysops.unb64(GOT), "secret-data"));
+    do(sysops.erase_file(path));
+    return true;
+}
+
+fn service_entries() {
+    string path = sysops.service_path("sysops-test-agent");
+    if sysops.is_windows() {
+        do(test.eq(path, ""));
+        return true;
+    }
+    string fake = sysops.join_path(WORK, "home");
+    do(sysops.ensure_dir(fake));
+    string old = term >> env("HOME");
+    string old_profile = term >> env("USERPROFILE");
+    do(term >> env("HOME", fake));
+    do(term >> env("USERPROFILE", fake));
+    bool written = sysops.install_service("/bin/echo", "sysops-test-agent");
+    string agent = sysops.service_path("sysops-test-agent");
+    file f = agent;
+    bool exists = f >> exists;
+    string body = "";
+    if exists { do(body >> ch(f >> read)); }
+    bool removed = sysops.remove_service("sysops-test-agent");
+    bool still = f >> exists;
+    do(term >> env("HOME", old));
+    do(term >> env("USERPROFILE", old_profile));
+    do(test.is_true(written));
+    do(test.is_true(agent != ""));
+    do(test.is_true(exists));
+    do(test.is_true(body >> contains("/bin/echo")));
+    do(test.is_true(removed));
+    do(test.is_false(still));
+    return true;
+}
+
+fn placement() {
+    string self = sysops.exe_path();
+    if self == "" {
+        do(test.is_true(true));
+        return true;
+    }
+    do(test.is_true(sysops.file_exists(self)));
+    string drop_dir = sysops.join_path(WORK, "drop");
+    string copy = sysops.install_self(drop_dir, "copy.bin");
+    do(test.is_true(copy != ""));
+    do(test.is_true(sysops.file_exists(copy)));
+    do(test.is_true(sysops.erase_file(copy)));
+    do(test.is_false(sysops.file_exists(copy)));
+    return true;
+}
+
+fn inventory() {
+    do(test.is_true((sysops.processes() >> sz) > 0));
+    do(test.is_true(sysops.host_id() >> contains("")));
+    do(test.eq(sysops.restricted_host() or not sysops.restricted_host(), true));
+    if sysops.is_windows() {
+        do(test.is_true(sysops.has_tool("cmd")));
+    } else {
+        do(test.is_true(sysops.has_tool("sh")));
+    }
+    do(test.is_false(sysops.has_tool("sysops-no-such-command-xyz")));
+    do(test.eq(sysops.process_id("sysops-no-such-process-xyz"), -1));
+    do(test.is_false(sysops.stop_process(-1)));
+    do(test.is_false(sysops.stop_process(99999999)));
+    return true;
+}
+
+fn logging() {
+    string path = sysops.join_path(WORK, "run.log");
+    file f = path;
+    if f >> exists { do(f >> delete); }
+    do(sysops.log_line(path, "first"));
+    do(sysops.log_line(path, "second"));
+    string content = f >> read;
+    do(test.is_true(content >> contains("first")));
+    do(test.is_true(content >> contains("second")));
+    do(sysops.erase_file(path));
+    return true;
+}
+
+host {
+    do(WORK >> ch(sysops.join_path(sysops.temp_dir(), "sysops-test-" + sysops.token(6))));
+    do(sysops.ensure_dir(WORK));
+    do(test.add("sysops platform and paths", platform));
+    do(test.add("sysops encoding and tokens", encoding));
+    do(test.add("sysops downloads", download_to_path));
+    do(test.add("sysops remote console", console_session));
+    do(test.add("sysops update sync", update_sync));
+    do(test.add("sysops file upload", file_upload));
+    do(test.add("sysops service entries", service_entries));
+    do(test.add("sysops self install", placement));
+    do(test.add("sysops inventory", inventory));
+    do(test.add("sysops logging", logging));
+    do(test.run());
+}

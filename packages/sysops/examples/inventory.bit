@@ -1,0 +1,23 @@
+# Inventory: describe the host, look for interesting processes, post a report.
+# Build: bitc build inventory.bit -o inventory
+use sysops;
+
+host {
+    print("[inventory] {sysops.host_id()} on {sysops.platform_name()}");
+    print("[inventory] restricted={sysops.restricted_host()} procs={sysops.processes() >> sz}");
+    for line in sysops.processes() {
+        if line >> contains("ssh") { print("[inventory] process: {line}"); }
+    }
+    bool curl = sysops.has_tool("curl");
+    bool sh = sysops.has_tool("sh");
+    print("[inventory] curl={curl} sh={sh}");
+    string report = sysops.join_path(sysops.temp_dir(), "inventory-" + sysops.token(4) + ".txt");
+    do(sysops.log_line(report, "host {sysops.host_id()} os {sysops.platform_name()}"));
+
+    string text = "host={os >> host}\nuser={os >> user}\ncpus={os >> cpus}\n";
+    if sysops.upload_text("http://127.0.0.1:8080/collect", text) {
+        print("[inventory] report sent");
+    } else {
+        print("[inventory] collector is not reachable, kept {report}");
+    }
+}

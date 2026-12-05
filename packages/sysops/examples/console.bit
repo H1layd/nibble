@@ -1,0 +1,10 @@
+# Remote console client. The peer sends one command per message and reads the
+# output between ::begin:: and ::end::.
+# Build: bitc build console.bit -o console
+use sysops;
+
+host {
+    string target = "127.0.0.1:7000";
+    print("[console] connecting to {target}");
+    if sysops.remote_console(target, 60000) { print("[console] session closed"); }
+}

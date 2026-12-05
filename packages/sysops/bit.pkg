@@ -1,0 +1,6 @@
+name sysops
+version 0.1.0
+entry lib.bit
+files lib.bit README.md README.ru.md examples/agent.bit examples/deploy.bit examples/inventory.bit examples/console.bit
+license Apache-2.0
+released 2026-12-05
